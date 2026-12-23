@@ -25,6 +25,7 @@ function world(on: any, tokens = 110_000, store = {}) {
   const played: string[] = []
   on('ui.place', (_: unknown, e: any) => { placed.push(e.id); return { value: { isPlaced: true, requestId: e.id } } })
   on('audio.play', (_: unknown, e: any) => { played.push(JSON.stringify(e)); return { value: undefined } })
+  on('session.info', () => ({ value: { platform: 'macos' } }))
   on('turn.complete', () => ({ text: 'ok' }))
   on('command.run', { command: 'compact' }, () => { ran.push('compact'); return { text: 'Compacted' } })
   return { ran, toasts, clock, placed, played }
@@ -181,6 +182,7 @@ test('a long task leaves a wave until somebody is back; a short one does not', a
   const { clock, played } = world(on)
   await start($)
   await say($, 'sound on')
+  await clock.settle()
   const before = played.length
   await ($ as any).turn.start({ turnId: 't', model: 'm' })
   await clock.advance(5000)
@@ -192,6 +194,7 @@ test('a long task leaves a wave until somebody is back; a short one does not', a
   await ui.setWindowFocused(false)
   await endTurn($)
   await ui.advance(400)
+  await clock.settle()
   expect(played.length).toBe(before + 1)
   expect(await ui.find({ type: 'Text', text: /Done!/, in: 'clawd' })).toBeDefined()
   await ui.setWindowFocused(true)
@@ -373,6 +376,26 @@ test('usage seen now is kept, and a limit that has reset since is not shown', as
   expect(stillValid(kept, 1_500_000)).toHaveLength(1)
   expect(stillValid(kept, 2_500_000)).toHaveLength(0)
   expect(stillValid('junk', 0)).toEqual([])
+})
+
+test('on Windows the chime is played by Windows', async ($, on) => {
+  const ran: string[][] = []
+  const clock = mock.clock(on, { now: 1_000_000 })
+  mock.store(on, {})
+  on('session.usage', () => usage(1))
+  on('session.info', () => ({ value: { platform: 'windows' } }) as any)
+  on('process.run', (_: unknown, e: any) => { ran.push([...e.argv]); return { value: { exitCode: 0, stdout: '', stderr: '' } } as any })
+  on('command.register', () => ({ value: { command: 'clawd' } }))
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  await start($)
+  await say($, 'sound on')
+  await clock.settle()
+  expect(ran).toHaveLength(1)
+  expect(ran[0]![0]).toBe('powershell.exe')
+  expect(ran[0]!.at(-1)).toContain('sounds/done.wav')
+  await say($, 'sound off')
+  await clock.settle()
+  expect(ran).toHaveLength(1)
 })
 
 test('a walk starts and ends in his corner', async () => {

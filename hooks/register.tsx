@@ -10,6 +10,7 @@ import type { BuddyProps, Extras, Health, Mood, Pose, Settings, Size } from './s
 const COMMAND = 'clawd'
 const SETTINGS_KEY = 'settings'
 const USAGE_KEY = 'usage'
+const CHIME = 'sounds/done.wav'
 const COMMAND_PLUGIN = 'clawd-buddy'
 const SCALES: Record<Size, number> = { small: 1, medium: 1.6, large: 2.2 }
 const PAD_ROWS: Record<Size, number> = { small: 0.5, medium: 1.5, large: 3 }
@@ -35,6 +36,7 @@ let isSettling = false
 let isCompacting = false
 let isTicking = false
 let keptUsage = ''
+let hasToldSilence = false
 let turnStarted = 0
 
 async function feed($: EngineInterface, event: PoseEvent): Promise<void> {
@@ -160,9 +162,23 @@ function startTicking($: EngineInterface): void {
   })
 }
 
+/** Off the hook that asks, which need not wait out the sound. */
 function chime($: EngineInterface): void {
-  // No player on this surface, or a muted one: the wave does the telling.
-  void $.audio.play({ asset: 'sounds/done.wav' }, { gain: 0.6 }).catch(() => undefined)
+  $.clock.after(0, () => void playChime($))
+}
+
+async function playChime($: EngineInterface): Promise<void> {
+  try {
+    const { platform } = await $.session.info()
+    if (platform !== 'windows') return await $.audio.play({ asset: CHIME }, { gain: 0.6 })
+    // The engine has no player on Windows, so Windows plays the file itself.
+    const file = `${$.plugin.root}/${CHIME}`.replaceAll("'", "''")
+    const ran = await $.process.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = 'Stop'; (New-Object System.Media.SoundPlayer '${file}').PlaySync()`], { timeoutMs: 15_000 })
+    if (ran.exitCode !== 0) throw new Error(ran.stderr)
+  } catch {
+    if (!hasToldSilence) $.ui.toast('Clawd could not play his chime on this computer.')
+    hasToldSilence = true
+  }
 }
 
 async function compact($: EngineInterface): Promise<void> {

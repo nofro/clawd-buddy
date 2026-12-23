@@ -1,9 +1,61 @@
 # Clawd Buddy
 
-A little animated Clawd who stands on the top edge of the message box in the Claude desktop app and acts out what Claude is doing: thinking, reading, typing, writing, running helpers, compacting, celebrating or napping.
+A little animated Clawd who stands on top of the message box in the Claude desktop app and acts out what Claude is doing. Click him to compact the chat.
 
-- Click him to compact the chat. While Claude is working he asks you to wait.
-- The badge beside him rates how full the context is, from S (fresh) to F (full). It is an estimate from context use alone.
-- `/clawd quality` shows or hides the rating, and `/clawd usage` the 5-hour and weekly usage beside it. `/clawd left` and `/clawd right` move him. Type `/clawd` for everything he can do and what is on. `/clawd small`, `/clawd medium` and `/clawd large` change his size.
+This is a fan-made mod. It is not made or endorsed by Anthropic.
 
-He hides while Claude is asking you something, because the app clears that spot. See NOTICE.md for credits and licence.
+## What he does
+
+- **Acts things out:** thinking, reading, typing, writing, searching the web, running commands, lifting weights while helpers run, celebrating, and napping when nothing happens for a while.
+- **Compacts on a click:** click him to compact the chat. While Claude is working, he asks you to wait.
+- **Rates the context:** a badge from S (fresh) to F (full). It is an estimate based only on how full the context is.
+- **Shows your usage:** how much of your 5-hour and weekly limits is used, when Claude reports it.
+- **Asks for a clean-up:** holds up a "Compact me?" sign when the rating drops to a C.
+- **Stays out of the way:** steps aside when chat text is under him.
+
+He hides while Claude is asking you something, because the app clears that spot.
+
+## Install
+
+You need [Git](https://git-scm.com) and the Claude desktop app. He appears in the Code tab. He has only been tried on Windows.
+
+Windows (PowerShell):
+
+```powershell
+git clone https://github.com/nofro/clawd-buddy "$HOME\.claude\skills\clawd-buddy"
+```
+
+macOS or Linux:
+
+```sh
+git clone https://github.com/nofro/clawd-buddy ~/.claude/skills/clawd-buddy
+```
+
+Then quit Claude fully and open it again.
+
+To update him, run `git pull` in that folder and restart Claude. To remove him, delete the folder.
+
+## Commands
+
+Type `/clawd` to see every option and what is on. The on/off ones switch each time you type them, or take `on` or `off`.
+
+| Command | What it changes |
+| --- | --- |
+| `/clawd small`, `medium`, `large` | His size |
+| `/clawd left`, `right` | Which side he stands on |
+| `/clawd color <name>` | `orange`, `blue`, `purple`, `neon`, `green`, `pink`, `gold`, `gray` |
+| `/clawd hat <name>` | `auto` (follows the holidays), `none`, `santa`, `pumpkin`, `party`, `wizard` |
+| `/clawd glasses` | Sunglasses |
+| `/clawd quality` | The context rating |
+| `/clawd usage` | The 5-hour and weekly usage |
+| `/clawd limits` | A warning at 90% of a limit, shown when usage is hidden |
+| `/clawd sign` | The "Compact me?" sign |
+| `/clawd stroll` | Walks along the message box when idle |
+| `/clawd actions` | The hard hat, globe and party popper |
+| `/clawd alert` | A wave when a task of a minute or more ends while you are away |
+| `/clawd sound` | A soft chime when such a task ends (off at first) |
+| `/clawd pad` | The blank space he keeps under the last message |
+
+## Credits and license
+
+His poses, their timings and the pose logic are adapted from [Token Optimizer](https://github.com/alexgreensh/token-optimizer) by Alex Greenshpun, under the PolyForm Noncommercial License 1.0.0. Noncommercial use only. Keep [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md) with any copy you share.

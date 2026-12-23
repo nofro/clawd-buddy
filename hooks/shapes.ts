@@ -1,0 +1,26 @@
+import type { Hat, Pose, Side, Tint, Usage } from '../types'
+
+export type { Extras, Hat, Health, Pose, Settings, Side, Size, Tint, Usage } from '../types'
+
+/** How healthy the session looks: Clawd's eyes and sweat drop. */
+export type Mood = 'calm' | 'worried' | 'panic'
+
+/** What the hooks hand the drawing. */
+export type BuddyProps = {
+  pose: Pose
+  mood: Mood
+  /** The rating's score, or null to draw none. */
+  score: number | null
+  side: Side
+  /** How many times his smallest size he is drawn. */
+  scale: number
+  hasSign: boolean
+  limit: string | null
+  usage: readonly Usage[]
+  canStroll: boolean
+  hat: Hat
+  hasGlasses: boolean
+  color: Tint
+  /** Set while a long task's end has not been seen yet. */
+  alert: number | null
+}

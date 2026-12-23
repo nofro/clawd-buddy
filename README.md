@@ -18,6 +18,8 @@ This is a fan-made mod. It is not made or endorsed by Anthropic.
 - **Goes for a stroll:** walks along the message box and back when Claude is idle, or curls up and rolls.
 - **Keeps himself busy:** juggles, sips coffee, dances, plays with a yo-yo, blows bubbles, stretches, skateboards, chases a butterfly, fishes, throws a paper plane or flies a jetpack.
 
+![Clawd juggling, drinking coffee, dancing, playing with a yo-yo, blowing bubbles, stretching, skateboarding, chasing a butterfly, fishing, throwing a paper plane, flying a jetpack and rolling](assets/tricks.gif)
+
 He hides while Claude is asking you something, because the app clears that spot.
 
 ## Install

@@ -28,10 +28,14 @@ export type Tint = 'orange' | 'blue' | 'purple' | 'neon' | 'green' | 'pink' | 'g
 export type Settings = {
   showQuality: boolean
   side: Side
+  /** Where the rating and usage stand: beside him, or at the right end of the message box. */
+  stats: 'beside' | 'right'
   size: Size
   /** The "Compact me?" sign. */
   sign: boolean
   stroll: boolean
+  /** Juggling, fishing and the rest, between strolls. */
+  tricks: boolean
   /** The wave after a long task. */
   alert: boolean
   sound: boolean
@@ -47,10 +51,17 @@ export type Settings = {
   hat: Hat | 'auto'
   color: Tint
 }
+/** What he may do when left alone. */
+export type Act =
+  | 'walk' | 'roll'
+  | 'juggle' | 'coffee' | 'dance' | 'yoyo' | 'bubbles' | 'stretch'
+  | 'skateboard' | 'butterfly' | 'fishing' | 'plane' | 'jetpack'
+/** An act asked for by name, and when. */
+export type Play = { act: Act; at: number }
 export type Usage = { label: string; percent: number }
 export type Health = { usage: readonly Usage[];  score: number | null; /** The nearest usage limit once it is close, such as "5h 92%". */ limit: string | null }
-/** What the calendar puts on his head, the unseen finished task and the blank row now in use. */
-export type Extras = { holiday: Hat; alert: number | null; padId: string | null }
+/** What the calendar puts on his head, the unseen finished task the blank row now in use, and the act last asked for. */
+export type Extras = { holiday: Hat; alert: number | null; padId: string | null; play?: Play | null }
 
 declare module 'claude-code' {
   interface PluginState {

@@ -1,6 +1,6 @@
-import type { Hat, Pose, Side, Tint, Usage } from '../types'
+import type { Hat, Play, Pose, Side, Tint, Usage } from '../types'
 
-export type { Extras, Hat, Health, Pose, Settings, Side, Size, Tint, Usage } from '../types'
+export type { Act, Extras, Hat, Health, Play, Pose, Settings, Side, Size, Tint, Usage } from '../types'
 
 /** How healthy the session looks: Clawd's eyes and sweat drop. */
 export type Mood = 'calm' | 'worried' | 'panic'
@@ -12,12 +12,15 @@ export type BuddyProps = {
   /** The rating's score, or null to draw none. */
   score: number | null
   side: Side
+  stats: 'beside' | 'right'
   /** How many times his smallest size he is drawn. */
   scale: number
   hasSign: boolean
   limit: string | null
   usage: readonly Usage[]
   canStroll: boolean
+  hasTricks: boolean
+  play: Play | null
   hat: Hat
   hasGlasses: boolean
   color: Tint

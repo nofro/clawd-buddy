@@ -2,19 +2,20 @@
 import type { Hat, Settings, Size, Tint, Usage } from './shapes.ts'
 
 export const DEFAULTS: Settings = {
-  showQuality: true, side: 'left', size: 'medium', sign: true, stroll: true, alert: true, sound: false,
+  showQuality: true, side: 'left', stats: 'beside', size: 'medium', sign: true, stroll: true, tricks: true, alert: true, sound: false,
   limits: true, usage: true, actions: true, pad: true, glasses: false, hat: 'auto', color: 'orange',
 }
 export const SIZES: readonly Size[] = ['small', 'medium', 'large']
 export const HATS: readonly (Hat | 'auto')[] = ['auto', 'none', 'santa', 'pumpkin', 'party', 'wizard']
 export const TINTS: readonly Tint[] = ['orange', 'blue', 'purple', 'neon', 'green', 'pink', 'gold', 'gray']
 
-type Switch = 'showQuality' | 'sign' | 'stroll' | 'alert' | 'sound' | 'limits' | 'usage' | 'actions' | 'pad' | 'glasses'
+type Switch = 'showQuality' | 'sign' | 'stroll' | 'tricks' | 'alert' | 'sound' | 'limits' | 'usage' | 'actions' | 'pad' | 'glasses'
 /** Each on/off word, what it changes and how it is described. */
 export const SWITCHES: Record<string, { key: Switch; label: string }> = {
   quality: { key: 'showQuality', label: 'Quality rating' },
   sign: { key: 'sign', label: '"Compact me?" sign' },
   stroll: { key: 'stroll', label: 'Strolling' },
+  tricks: { key: 'tricks', label: 'Juggling, fishing and other tricks when idle' },
   alert: { key: 'alert', label: 'Wave when a long task ends' },
   sound: { key: 'sound', label: 'Chime when a long task ends' },
   usage: { key: 'usage', label: '5-hour and weekly usage' },
@@ -29,6 +30,7 @@ export function settingsFrom(saved: Partial<Settings> | undefined): Settings {
   const next = { ...DEFAULTS }
   for (const { key } of Object.values(SWITCHES)) if (typeof saved?.[key] === 'boolean') next[key] = saved[key]!
   if (saved?.side === 'right') next.side = 'right'
+  if (saved?.stats === 'right') next.stats = 'right'
   next.size = SIZES.find(v => v === saved?.size) ?? next.size
   next.hat = HATS.find(v => v === saved?.hat) ?? next.hat
   next.color = TINTS.find(v => v === saved?.color) ?? next.color

@@ -1,4 +1,5 @@
 // Clawd Buddy: he stands on the message box, acts out what Claude is doing, and compacts on a click.
+import { ACTS } from './idle.ts'
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionUsage } from 'claude-code'
 
@@ -205,7 +206,7 @@ export const register: Register = on => {
     await $.command.register({
       name: COMMAND,
       description: 'Clawd: his size, side, hat, color and what he does',
-      argumentHint: '[hat | color | sign | stroll | alert | sound | usage | limits | actions | pad | glasses | quality | small | medium | large | left | right]',
+      argumentHint: '[hat | color | sign | stroll | tricks | play | alert | sound | usage | limits | actions | pad | glasses | quality | small | medium | large | left | right | stats]',
       immediate: true,
     })
     await loadSettings($)
@@ -236,11 +237,23 @@ export const register: Register = on => {
       await saveSettings($, { size })
       return { text: `Clawd is now ${size}.` }
     }
+    if (word === 'stats') {
+      const stats = value === 'right' ? 'right' : value === 'beside' || value === 'left' ? 'beside' : settings.stats === 'right' ? 'beside' : 'right'
+      await saveSettings($, { stats })
+      return { text: stats === 'right' ? 'His stats now stand at the right end of the message box. Type /clawd stats beside to put them back.' : 'His stats now stand beside him. Type /clawd stats right to move them.' }
+    }
     if (word === 'hat') {
       const hat = HATS.find(v => v === (value === 'off' ? 'none' : value))
       if (hat === undefined) return { text: `Pick a hat: ${HATS.join(', ')}. "auto" follows the holidays.` }
       await saveSettings($, { hat })
       return { text: hat === 'auto' ? 'Clawd dresses for the holidays.' : hat === 'none' ? 'Hat off.' : `Clawd puts on the ${hat} hat.` }
+    }
+    if (word === 'play') {
+      const act = ACTS.find(v => v === value)
+      if (act === undefined) return { text: `Pick something: ${ACTS.join(', ')}.` }
+      const last = (await read($, extrasAtom)).play?.at ?? 0
+      await setExtras($, { play: { act, at: Math.max(await $.clock.now(), last + 1) } })
+      return { text: `Clawd's next act: ${act}. He starts as soon as he is free.` }
     }
     if (word === 'color') {
       const color = TINTS.find(v => v === value)
@@ -249,7 +262,7 @@ export const register: Register = on => {
       return { text: `Clawd is now ${color}.` }
     }
     const lines = Object.entries(SWITCHES).map(([name, { key, label }]) => `/clawd ${name}: ${label} (${settings[key] ? 'on' : 'off'})`)
-    return { text: ['Click Clawd to compact the chat.', ...lines, `/clawd hat <${HATS.join(' | ')}> (${settings.hat})`, `/clawd color <${TINTS.join(' | ')}> (${settings.color})`, '/clawd small, medium or large', '/clawd left or right'].join('\n') }
+    return { text: ['Click Clawd to compact the chat.', ...lines, `/clawd hat <${HATS.join(' | ')}> (${settings.hat})`, `/clawd color <${TINTS.join(' | ')}> (${settings.color})`, `/clawd play <${ACTS.join(' | ')}>`, '/clawd small, medium or large', '/clawd left or right', `/clawd stats right or beside (${settings.stats})`].join('\n') }
   })
 
   on('turn.start', async ($, e, next) => {
@@ -384,11 +397,14 @@ export const register: Register = on => {
       mood,
       score: settings.showQuality ? health.score : null,
       side: settings.side,
+      stats: settings.stats,
       scale,
       hasSign: settings.sign && isWorried && (pose === 'idle' || pose === 'cold'),
       limit: settings.limits && !settings.usage ? limit : null,
       usage: settings.usage ? health.usage ?? [] : [],
       canStroll: settings.stroll,
+      hasTricks: settings.tricks,
+      play: extras.play ?? null,
       hat: settings.hat === 'auto' ? extras.holiday : settings.hat,
       hasGlasses: settings.glasses,
       color: settings.color,

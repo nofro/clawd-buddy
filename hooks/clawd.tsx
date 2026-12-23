@@ -2,7 +2,10 @@
 // pose and reports a click. Runs in the app's drawing frame, with no `$`.
 import type { ClientSurface } from 'claude-code'
 
-import { clawdFrame, colorOf, handShift, topOf } from './frame.ts'
+import type { Rect } from './frame.ts'
+import { BIG, CORNER, FARTHEST, isTrick, LEAST, nextAct, trickFrame, trickTime } from './idle.ts'
+import type { Act } from './shapes.ts'
+import { ballFrame, clawdFrame, colorOf, dustFrame, handShift, pressed, topOf } from './frame.ts'
 import { gradeColor, gradeOf } from './quality.ts'
 import type { BuddyProps, Usage } from './shapes.ts'
 
@@ -17,6 +20,8 @@ const FEET = 11
 const INSET = 1
 /** How long the rating is, in columns: badge, gap, number. */
 const RATING = 8
+/** Cells between him and his text: half a one, and the width of the grade's box, for his anvil. */
+const GAP = 3.5
 /** A usage meter: name, bar, percent and the gap before the next. */
 const BAR = 4
 const meterWidth = (u: Usage, hasBar: boolean) => u.label.length + 1 + (hasBar ? BAR + 1 : 0) + 4 + 2
@@ -36,6 +41,31 @@ let poseTick = 0
 /** Seconds of idling that count towards a walk, and how far from his corner he may go. */
 let idled = 0
 let range = 0
+/** What he did lately, the last one the one he is at or was. */
+let acts: Act[] = []
+let turns = 1
+/** The last act asked for by name that he has started or that is too old. */
+let seenPlay: number | null = null
+/** The act under way, or null at rest. */
+const acting = (): Act | null => (idled >= REST ? acts.at(-1) ?? 'walk' : null)
+/** Everything but a walk runs on a finer clock, and goes on under the pointer. */
+const isFine = () => acting() !== null && acting() !== 'walk'
+const gridColumn = () => UNIT_COLUMN * (latest?.scale ?? 1)
+const sceneOf = (p: BuddyProps) => ({ far: Math.min(FARTHEST, range / gridColumn()), hat: p.hat, hasGlasses: p.hasGlasses })
+/** How far from his corner the act has him. */
+function outing(): number {
+  const act = acting()
+  if (act === 'roll') return rollAt(idled - REST, range, turns).offset
+  if (isTrick(act ?? undefined) && latest !== null) return trickFrame(act!, idled - REST, sceneOf(latest)).x * gridColumn()
+  return walkAt(idled, range).offset
+}
+const actTime = (act: Act) => (act === 'roll' ? rollTime(turns) : isTrick(act) ? trickTime(act) : (range / PACE) * 2 + LOOK)
+/** What there is room and leave for. With his flag up his hands are full: he only walks. */
+function choices(p: BuddyProps): Act[] {
+  const moves: Act[] = !p.canStroll || range < 4 ? [] : p.hasSign ? ['walk'] : ['walk', 'roll']
+  if (!p.hasTricks || p.hasSign) return moves
+  return [...moves, ...CORNER, ...(p.canStroll && range >= LEAST * gridColumn() ? BIG : [])]
+}
 /** Called away mid-walk: how far from his corner he still is. */
 let away = 0
 /** The finished task he waves about, whether anybody was away for it, and ticks since they came back. */
@@ -65,6 +95,41 @@ export function walkAt(seconds: number, reach: number): { offset: number; isWalk
   return { offset: Math.max(0, reach - (at - REST - out - pause) * PACE), isWalking: true }
 }
 
+/** Seconds a roll's parts take: folding up or out, one turn, sitting dizzy, and collecting himself. */
+const TUCK = 0.28
+const TURN = 1.35
+const DIZZY = 1.3
+const SHAKE_OFF = 0.5
+/** Columns one turn covers, more or less: he slides a little so that he always lands feet down. */
+const turnsFor = (reach: number, scale: number) => Math.max(1, Math.round(reach / (2 * Math.PI * 4 * UNIT_COLUMN * scale)))
+export const rollTime = (turns: number) => TUCK * 4 + TURN * turns * 2 + DIZZY + SHAKE_OFF
+
+export type Roll = { offset: number; turned: number; stage: 'folding' | 'ball' | 'dizzy' | 'standing'; amount: number; direction: 1 | -1 }
+/** Where a roll is `seconds` after he set off: out as a ball, dizzy at the far end, and back. */
+export function rollAt(seconds: number, reach: number, turns: number): Roll {
+  const smooth = (p: number) => p * p * (3 - 2 * p)
+  let at = Math.max(0, seconds)
+  const part = (length: number): number | null => {
+    if (at < length) return at / length
+    at -= length
+    return null
+  }
+  for (const direction of [1, -1] as const) {
+    const from = direction === 1 ? 0 : 1
+    const spot = (done: number) => ({ offset: Math.abs(from - done) * reach, turned: direction * done * turns * 2 * Math.PI, direction })
+    let p = part(TUCK)
+    if (p !== null) return { ...spot(0), stage: 'folding', amount: p }
+    p = part(TURN * turns)
+    if (p !== null) return { ...spot(smooth(p)), stage: 'ball', amount: p }
+    p = part(TUCK)
+    if (p !== null) return { ...spot(1), stage: 'folding', amount: 1 - p }
+    if (direction === -1) break
+    if (part(DIZZY) !== null) return { ...spot(1), stage: 'dizzy', amount: at }
+    if (part(SHAKE_OFF) !== null) return { ...spot(1), stage: 'standing', amount: at }
+  }
+  return { offset: 0, turned: 0, stage: 'standing', amount: 0, direction: -1 }
+}
+
 const SIGN = ' Compact me? '
 /** How far down, in rows, the flag's column `i` hangs at `seconds`: still at the stick, freest at its far end. */
 export function rippleAt(i: number, seconds: number, isStickLeft: boolean): number {
@@ -89,11 +154,19 @@ export function isClear(beneath: ClientSurface<Local>['beneath'], x: number, are
     Math.min(b.y + b.rows, area.bottom) - Math.max(b.y, area.top) > 0.05)
 }
 
+function begin(act: Act): void {
+  acts = [...acts.slice(-3), act]
+  idled = REST
+  turns = turnsFor(range, latest?.scale ?? 1)
+}
+
 export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) {
   const { Box, Text } = surface.elements
   latest = props
   if (props.alert !== null && props.alert !== seenAlert && !surface.isWindowFocused) wasAway = true
   if (surface.state === undefined) {
+    // Asked for before he was drawn here: not again.
+    seenPlay = props.play?.at ?? null
     let tick = 0
     surface.every(TICK_MS, () => {
       tick += 1
@@ -111,22 +184,40 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
       }
       if (surface.isMotionReduced) return
       const isHovered = surface.state?.isHovered ?? false
-      const mayWalk = latest?.pose === 'idle' && latest.canStroll && latest.mood !== 'panic' && away === 0
+      const isFree = latest !== null && latest.pose === 'idle' && latest.mood !== 'panic' && away === 0
+      const asked = latest !== null && latest.play !== null && latest.play.at !== seenPlay ? latest.play : null
       let isMoving = away > 0
       away = Math.max(0, away - 2)
-      if (!mayWalk) {
-        // Called away mid-walk: he walks home from there, not in one jump.
-        if (idled > 0) away = walkAt(idled, range).offset
+      if (!isFree || (asked !== null && acting() !== null)) {
+        // Called away: he walks home from where he is, not in one jump.
+        if (idled > 0) away = outing()
         idled = 0
-      } else if (!isHovered) {
+      } else if (asked !== null) {
+        seenPlay = asked.at
+        begin(asked.act)
+        // Asked for by name, he does it even where there is little room.
+        range = Math.max(range, LEAST * gridColumn())
+      } else if (acting() === null) {
         idled += TICK_MS / 1000
-        // Each rest counts from nought and lasts while there is no room, so a new route always starts in his corner.
-        if (range < 4) idled = Math.min(idled, REST - 1)
-        else if (idled >= REST + (range / PACE) * 2 + LOOK) idled = 0
+        if (idled >= REST) {
+          const next = nextAct(acts, choices(latest!), Math.random())
+          // Nothing he may do: he stays at rest and looks again at the next tick.
+          if (next === null) idled = REST - TICK_MS / 1000
+          else begin(next)
+        }
+      } else {
+        if (!isFine() && !isHovered) idled += TICK_MS / 1000
+        // Each rest counts from nought, so a new act always starts in his corner.
+        if (idled >= REST + actTime(acting()!)) idled = 0
       }
-      if (away > 0 || (mayWalk && walkAt(idled, range).isWalking)) isMoving = true
+      if (away > 0 || isFine() || (isFree && walkAt(idled, range).isWalking)) isMoving = true
       if (!isMoving && latest !== null && !latest.hasSign && CALM.has(latest.pose) && tick % 2 === 1) return
       surface.setState({ isHovered, tick })
+    })
+    surface.every(TICK_MS / 2, () => {
+      if (!isFine() || away > 0 || surface.isMotionReduced || latest?.pose !== 'idle') return
+      idled += TICK_MS / 2000
+      surface.setState({ tick, isHovered: surface.state?.isHovered ?? false })
     })
     surface.onPointer(e => {
       if (e.type === 'enter') surface.setState({ tick, isHovered: true })
@@ -163,14 +254,19 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
 
   const say = isHovered && pose !== 'compact' ? 'Compact' : isWaving ? 'Done!' : null
   // His text stays in his corner while he strolls over it; short of room it drops the bars, then the usage.
-  const room = isLeft ? edge.x + edge.columns - (home + WIDTH + 0.5) : home - 0.5 - edge.x
-  const ratingWidth = say !== null || props.score !== null ? RATING : 0
+  // At the far end they are out of his way; standing at the right himself, he has them beside him anyway.
+  const isApart = props.stats === 'right' && isLeft
+  const room = isLeft ? edge.x + edge.columns - (home + WIDTH + GAP) : home - GAP - edge.x
+  const ratingWidth = (say !== null && !isApart) || props.score !== null ? RATING : 0
   const limitWidth = props.limit === null ? 0 : props.limit.length + 1
   const metersWidth = (hasBars: boolean) => props.usage.reduce((sum, u) => sum + meterWidth(u, hasBars), 0)
   const hasBars = ratingWidth + metersWidth(true) <= room
   const meters = ratingWidth + metersWidth(hasBars) <= room ? props.usage : []
   const labelWidth = ratingWidth + limitWidth + (meters.length > 0 ? metersWidth(hasBars) : 0)
-  const labelLeft = isLeft ? home + WIDTH + 0.5 : home - labelWidth - 0.5
+  // Cells the last figure leaves empty after it, so that its own edge meets the end of the box.
+  const spare = props.limit !== null ? 1 : meters.length > 0 ? 6 - `${meters.at(-1)!.percent}%`.length : RATING - 4 - `${props.score ?? ''}`.length
+  // As far in from the right end as his arm is from the left one.
+  const labelLeft = isApart ? edge.x + edge.columns - INSET - 2.9 * COLUMN - labelWidth + spare : isLeft ? home + WIDTH + GAP : home - labelWidth - GAP
 
   // His flag reaches out ahead of him: it stays over the message box, and off text it does not cover already.
   const flagTop = edge.y - Math.max(3.2, 7 * ROW + 1.3)
@@ -178,19 +274,28 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
   const flagAt = (offset: number) => isLeft ? home + offset + 14.2 * COLUMN : home - offset + 2.8 * COLUMN - flagArea.width
   const isFlagFree = !props.hasSign || !isClear(under, flagAt(0), flagArea)
   // Over his own text and out at its far side, so he never stops on top of it.
-  const pastText = labelWidth === 0 ? 0 : WIDTH + labelWidth
-  const strollEnd = Math.min(edge.columns - WIDTH - INSET * 2, Math.max(40, pastText), props.hasSign ? edge.columns - INSET * 2 - 14.2 * COLUMN - flagArea.width : Infinity)
+  const pastText = labelWidth === 0 ? 0 : WIDTH + GAP + labelWidth
+  // With his text at the far end he turns round before it, unless that leaves him no room to speak of.
+  const gap = labelLeft - home - WIDTH
+  const turnBack = isApart && labelWidth > 0 && gap >= LEAST * COLUMN ? gap : Math.max(40, pastText)
+  const strollEnd = Math.min(edge.columns - WIDTH - INSET * 2, turnBack, props.hasSign ? edge.columns - INSET * 2 - 14.2 * COLUMN - flagArea.width : Infinity)
   let clear = 0
   while (clear + 1 <= strollEnd && isClear(under, at(clear + 1), area) && (isFlagFree || isClear(under, flagAt(clear + 1), flagArea))) clear += 1
   // Once he has set off he keeps to his route: chat text scrolling past must not cut it short under him.
   if (idled < REST) range = clear
 
   // By the walk itself, not by his pose: a pose that changes mid-walk leaves him where he is until the next tick.
-  const walk = away === 0 && !surface.isMotionReduced ? walkAt(idled, range) : { offset: 0, isWalking: false }
+  const isOut = away === 0 && !surface.isMotionReduced
+  const act = isOut ? acting() : null
+  const roll = act === 'roll' ? rollAt(idled - REST, range, turns) : null
+  const trick = act !== null && isTrick(act) ? trickFrame(act, idled - REST, sceneOf(props), props.color) : null
+  const walk = trick !== null ? { offset: trick.x * COLUMN, isWalking: false } : roll !== null ? { offset: roll.offset, isWalking: false } : isOut ? walkAt(idled, range) : { offset: 0, isWalking: false }
   const isWalking = (walk.isWalking && !isHovered) || away > 0
   const left = home + (isLeft ? 1 : -1) * (surface.isMotionReduced ? 0 : away + walk.offset)
   // Under reduced motion he holds a still frame, one with every prop showing.
   const seconds = surface.isMotionReduced ? 0.6 : (Math.max(0, tick - poseTick) * TICK_MS) / 1000
+  // Put down while he does something he was asked for.
+  const hasSign = props.hasSign && trick === null && roll === null
   const signWidth = SIGN.length
   const hand = handShift(pose, props.mood, seconds)
   const stick = 0.4 * props.scale
@@ -200,11 +305,26 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
   const signTop = flagTop + hand.y * ROW
   const outfit = { hat: props.hat, hasGlasses: props.hasGlasses, color: props.color, isWalking }
 
+  const drawn = ((): Rect[] => {
+    // Mirrored about his middle in the right-hand corner.
+    if (trick !== null && pose === 'idle') return isLeft ? trick.rects : trick.rects.map(r => ({ ...r, x: 17 - r.x - r.w }))
+    if (roll === null || pose !== 'idle') return clawdFrame(pose, props.mood, seconds, outfit)
+    // Out from the right-hand corner is to the left.
+    const direction = (isLeft ? roll.direction : -roll.direction) as 1 | -1
+    const angle = isLeft ? roll.turned : -roll.turned
+    if (roll.stage === 'ball') return [...(roll.amount > 0.08 && roll.amount < 0.9 ? dustFrame(roll.amount * TURN * turns, direction) : []), ...ballFrame(angle, 1, props.color)]
+    if (roll.stage === 'folding') return roll.amount < 0.5 ? pressed(clawdFrame('idle', props.mood, 0, outfit), roll.amount * 2) : ballFrame(0, 0.6 + 0.4 * roll.amount, props.color)
+    return clawdFrame(roll.stage === 'dizzy' ? 'error' : 'idle', props.mood, roll.amount, outfit)
+  })()
+
   return (
     <Box width="100%" height="100%">
+      {isApart && say !== null ? (
+        <Box position="absolute" left={left + WIDTH + 0.5} top={edge.y - 1.3} width={RATING} height={1}><Text bold color="text">{say}</Text></Box>
+      ) : null}
       {labelWidth === 0 ? null : (
         <Box position="absolute" left={labelLeft} top={edge.y - 1.3} width={labelWidth} height={1} flexDirection="row">
-          {say !== null ? (
+          {say !== null && !isApart ? (
             <Box width={RATING} height={1}><Text bold color="text">{say}</Text></Box>
           ) : props.score === null ? null : (
             <Box width={RATING} height={1} flexDirection="row">
@@ -228,17 +348,17 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
       )}
       {/* An all but invisible pad, so the gaps between his legs and arms take a click too. */}
       <Box position="absolute" left={left + 2.5 * COLUMN} top={row(3)} width={12 * COLUMN} height={8 * ROW} backgroundColor="#00000003" />
-      {props.hasSign ? [
+      {hasSign ? [
         <Box position="absolute" left={stickLeft} top={signTop - 0.1} width={stick} height={Math.max(0.2, row(7 + hand.y) - signTop + 0.1)} backgroundColor="#6f4a28" />,
         <Box position="absolute" left={stickLeft} top={signTop - 0.1} width={stick * 0.65} height={Math.max(0.2, row(7 + hand.y) - signTop + 0.1)} backgroundColor="#a87547" />,
         <Box position="absolute" left={stickLeft + stick * 0.15} top={signTop - 0.1} width={stick * 0.2} height={Math.max(0.2, row(7 + hand.y) - signTop + 0.1)} backgroundColor="#d3a06d" />,
         <Box position="absolute" left={stickLeft - stick * 0.25} top={signTop - 0.35} width={stick * 1.5} height={0.3} backgroundColor="#d9a02c" />,
         <Box position="absolute" left={stickLeft} top={signTop - 0.32} width={stick * 0.5} height={0.12} backgroundColor="#ffe08a" />,
       ] : null}
-      {clawdFrame(pose, props.mood, seconds, outfit).map(r => (
+      {drawn.map(r => (
         <Box position="absolute" left={left + r.x * COLUMN} top={row(r.y)} width={r.w * COLUMN} height={r.h * ROW} backgroundColor={colorOf(r)} />
       ))}
-      {props.hasSign ? (
+      {hasSign ? (
         [...SIGN].flatMap((letter, i) => {
           const at = surface.isMotionReduced ? 0 : seconds
           const top = signTop + (surface.isMotionReduced ? 0 : rippleAt(i, seconds, isLeft))

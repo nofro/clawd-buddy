@@ -15,7 +15,8 @@ This is a fan-made mod. It is not made or endorsed by Anthropic.
 - **Rates the context:** a badge from S (fresh) to F (full). It is an estimate based only on how full the context is.
 - **Shows your usage:** how much of your 5-hour and weekly limits is used, when Claude reports it.
 - **Asks for a clean-up:** holds up a "Compact me?" sign when the rating drops to a C.
-- **Goes for a stroll:** walks along the message box and back when Claude is idle.
+- **Goes for a stroll:** walks along the message box and back when Claude is idle, or curls up and rolls.
+- **Keeps himself busy:** juggles, sips coffee, dances, plays with a yo-yo, blows bubbles, stretches, skateboards, chases a butterfly, fishes, throws a paper plane or flies a jetpack.
 
 He hides while Claude is asking you something, because the app clears that spot.
 
@@ -47,6 +48,7 @@ Type `/clawd` to see every option and what is on. The on/off ones switch each ti
 | --- | --- |
 | `/clawd small`, `medium`, `large` | His size |
 | `/clawd left`, `right` | Which side he stands on |
+| `/clawd stats right`, `beside` | Puts the rating and usage at the right end of the message box, or back beside him |
 | `/clawd color <name>` | `orange`, `blue`, `purple`, `neon`, `green`, `pink`, `gold`, `gray` |
 | `/clawd hat <name>` | `auto` (follows the holidays), `none`, `santa`, `pumpkin`, `party`, `wizard` |
 | `/clawd glasses` | Sunglasses |
@@ -55,6 +57,8 @@ Type `/clawd` to see every option and what is on. The on/off ones switch each ti
 | `/clawd limits` | A warning at 90% of a limit, shown when usage is hidden |
 | `/clawd sign` | The "Compact me?" sign |
 | `/clawd stroll` | Walks along the message box when idle |
+| `/clawd tricks` | Juggling, fishing and his other tricks when idle |
+| `/clawd play <name>` | Does one right away: `walk`, `roll`, `juggle`, `coffee`, `dance`, `yoyo`, `bubbles`, `stretch`, `skateboard`, `butterfly`, `fishing`, `plane`, `jetpack` |
 | `/clawd actions` | The hard hat, globe and party popper |
 | `/clawd alert` | A wave when a task of a minute or more ends while you are away |
 | `/clawd sound` | A soft chime when such a task ends (off at first) |

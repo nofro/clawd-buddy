@@ -1,7 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { findEdge, isClear, rippleAt, walkAt } from '../hooks/clawd.tsx'
+import { findEdge, isClear, rippleAt, rollAt, rollTime, walkAt } from '../hooks/clawd.tsx'
 import { clawdFrame } from '../hooks/frame.ts'
+import { ACTS, BIG, CORNER, nextAct, trickFrame, trickTime } from '../hooks/idle.ts'
 import { hasPassedTests, holidayHat, limitLabel, stillValid } from '../hooks/options.ts'
 import { gradeOf, scoreOf } from '../hooks/quality.ts'
 
@@ -15,7 +16,8 @@ function world(on: any, tokens = 110_000, store = {}) {
   const ran: string[] = []
   const toasts: string[] = []
   const clock = mock.clock(on, { now: 1_000_000 })
-  mock.store(on, store)
+  // Strolls only, unless a test asks for tricks.
+  mock.store(on, { settings: { tricks: false }, ...store })
   on('session.usage', () => usage(tokens))
   on('command.register', () => ({ value: { command: 'clawd' } }))
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
@@ -155,7 +157,7 @@ const endTurn = ($: any) => $.turn.complete({ turnId: 't', reason: 'answer', ans
 test('every switch turns off and on, and is kept', async ($, on) => {
   world(on)
   await start($)
-  for (const word of ['quality', 'sign', 'stroll', 'alert', 'sound', 'usage', 'limits', 'actions', 'pad', 'glasses']) {
+  for (const word of ['quality', 'sign', 'stroll', 'tricks', 'alert', 'sound', 'usage', 'limits', 'actions', 'pad', 'glasses']) {
     expect((await say($, `${word} off`)).text).toContain(': off')
     expect((await say($, `${word}`)).text).toContain(': on')
   }
@@ -240,6 +242,49 @@ test('with his hat off, his working poses stay under the status line', async () 
       for (const r of clawdFrame(pose, 'calm', t)) expect(r.y > 2.4, `${pose} at ${t}: ${JSON.stringify(r)}`).toBe(true)
 })
 
+test('his hammer lands on the metal, and sparks fly only then', async () => {
+  const at = (t: number) => clawdFrame('run', 'calm', t)
+  const lowest = (t: number) => Math.max(...at(t).filter(r => r.color === '#e4e8ef').map(r => r.y + r.h))
+  const swing = Array.from({ length: 95 }, (_, i) => lowest(i / 100))
+  expect(Math.abs(Math.max(...swing) - 7.95) < 0.35, `${Math.max(...swing)}`).toBe(true)
+  expect(Math.min(...swing) < 5.5).toBe(true)
+  expect(at(0.7).length > at(0.4).length + 5).toBe(true)
+  // Clear of the rating, which starts just past his grid.
+  for (let t = 0; t < 3; t += 0.03) for (const r of at(t)) expect(r.x + r.w <= 18.6, JSON.stringify(r)).toBe(true)
+})
+
+test('/clawd stats right lines his stats up with the right end of the box, out of his way', async ($, on) => {
+  const { clock } = world(on, 110_000, { usage: { at: 1_000_000, limits: [{ kind: 'five_hour', percentUsed: 26 }, { kind: 'seven_day', percentUsed: 64 }] } })
+  await start($)
+  await clock.advance(5000)
+  expect((await say($, 'stats right')).text).toContain('right end')
+  const ui = await laidOut($)
+  const look = async () => {
+    const boxes = (await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props)
+    return { him: Math.max(...boxes.filter((b: any) => b.backgroundColor === '#d97757').map((b: any) => b.left + b.width)), label: boxes.find((b: any) => b.position === 'absolute' && b.flexDirection === 'row') }
+  }
+  const home = await look()
+  // The box ends at 110 and his arm starts 3.32 in from its left; "64%" is followed by three empty cells of its own.
+  expect(Math.abs(home.label.left + home.label.width - 3 - (110 - 3.32)) < 0.01, `${home.label.left} + ${home.label.width}`).toBe(true)
+  let far = home.him
+  for (let i = 0; i < 560; i++) {
+    await ui.advance(80)
+    if (i % 5 !== 0) continue
+    const now = await look()
+    expect(now.label.left).toBe(home.label.left)
+    far = Math.max(far, now.him)
+  }
+  expect(far > home.him + 20 && far <= home.label.left + 0.5, `${far} against ${home.label.left}`).toBe(true)
+  // The word for a click stays by him.
+  for (let i = 0; i < 300 && (await look()).him > home.him + 0.5; i++) await ui.advance(80)
+  await ui.pointer({ type: 'enter', x: 17, y: 4 } as any)
+  expect(await ui.find({ type: 'Text', text: /^Compact$/, in: 'clawd' })).toBeDefined()
+  expect((await look()).label.left).toBe(home.label.left)
+  await ui.unmount()
+  expect((await say($, 'stats')).text).toContain('beside him')
+  expect((await handed($)).stats).toBe('beside')
+})
+
 test('usage stands beside the rating, and the warning takes over when it is hidden', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
   mock.store(on, {})
@@ -282,7 +327,8 @@ test('he strolls over his own text, which stays put, and out at its far side', a
   await ui.unmount()
 })
 
-test('scrolling the chat while he is out never makes him or his text jump', async ($, on) => {
+// All covered, clear only past a short line, and lines coming and going as they do in a scroll.
+for (const lines of [[96], [20], [96, 0, 30, 0, 96, 60, 0]]) test(`scrolling the chat while he is out never makes him or his text jump: ${lines}`, async ($, on) => {
   const { clock } = world(on, 110_000, { usage: { at: 1_000_000, limits: [{ kind: 'five_hour', percentUsed: 26 }, { kind: 'seven_day', percentUsed: 64 }] } })
   await start($)
   await clock.advance(5000)
@@ -294,31 +340,27 @@ test('scrolling the chat while he is out never makes him or his text jump', asyn
       text: boxes.find((b: any) => b.position === 'absolute' && b.flexDirection === 'row').left,
     }
   }
-  // All covered, clear only past a short line, and lines coming and going as they do in a scroll.
-  const scrolls = [[96], [20], [96, 0, 30, 0, 96, 60, 0]]
-  for (const lines of scrolls) {
-    const ui = await laidOut($)
-    let was = await look(ui)
-    const home = was.him
-    let isOut = false
-    for (let i = 0, since = 0; i < 1300; i++) {
-      await ui.advance(80)
-      const now = await look(ui)
-      expect(Math.abs(now.him - was.him) < 3, `him ${was.him} to ${now.him} at ${i} of ${lines}`).toBe(true)
-      expect(Math.abs(now.text - was.text) < 3.1, `text ${was.text} to ${now.text} at ${i} of ${lines}`).toBe(true)
-      was = now
-      isOut ||= now.him > home + 15
-      if (isOut && since++ % 6 === 0) {
-        const columns = lines[Math.floor(since / 6) % lines.length]!
-        await ui.setBeneath(columns === 0 ? [box] : [box, { kind: 'conversation', x: 13, y: 2, columns, rows: 1.5 }], { in: 'clawd' })
-      }
+  const ui = await laidOut($)
+  let was = await look(ui)
+  const home = was.him
+  let isOut = false
+  for (let i = 0, since = 0; i < 1300; i++) {
+    await ui.advance(80)
+    const now = await look(ui)
+    expect(Math.abs(now.him - was.him) < 3, `him ${was.him} to ${now.him} at ${i} of ${lines}`).toBe(true)
+    expect(Math.abs(now.text - was.text) < 3.1, `text ${was.text} to ${now.text} at ${i} of ${lines}`).toBe(true)
+    was = now
+    isOut ||= now.him > home + 15
+    if (isOut && since++ % 6 === 0) {
+      const columns = lines[Math.floor(since / 6) % lines.length]!
+      await ui.setBeneath(columns === 0 ? [box] : [box, { kind: 'conversation', x: 13, y: 2, columns, rows: 1.5 }], { in: 'clawd' })
     }
-    expect(isOut).toBe(true)
-    await ui.setBeneath([box], { in: 'clawd' })
-    for (let i = 0; i < 700 && (await look(ui)).him > home + 1; i++) await ui.advance(80)
-    expect((await look(ui)).him <= home + 1).toBe(true)
-    await ui.unmount()
   }
+  expect(isOut).toBe(true)
+  await ui.setBeneath([box], { in: 'clawd' })
+  for (let i = 0; i < 700 && (await look(ui)).him > home + 1; i++) await ui.advance(80)
+  expect((await look(ui)).him <= home + 1).toBe(true)
+  await ui.unmount()
 })
 
 test('text over his corner never moves him, at rest or at work', async ($, on) => {
@@ -482,6 +524,112 @@ test('the unseen strip at the foot of the chat does not keep him home', async ($
   }
   expect(far > home + 20).toBe(true)
   await ui.unmount()
+})
+
+test('a roll goes out, sits dizzy, and comes home feet down', async () => {
+  const total = rollTime(2)
+  expect(rollAt(0, 40, 2)).toMatchObject({ offset: 0, stage: 'folding' })
+  expect(rollAt(1.6, 40, 2).stage).toBe('ball')
+  expect(rollAt(3.5, 40, 2)).toMatchObject({ offset: 40, stage: 'dizzy' })
+  expect(rollAt(total - 0.01, 40, 2)).toMatchObject({ offset: 0, stage: 'folding' })
+  expect(rollAt(total + 1, 40, 2).offset).toBe(0)
+  for (let t = 0; t < total; t += 0.04) {
+    const [now, next] = [rollAt(t, 40, 2), rollAt(t + 0.04, 40, 2)]
+    expect(Math.abs(next.offset - now.offset) < 1.6, `at ${t}`).toBe(true)
+    if (now.stage === 'ball' && next.stage === 'folding') expect(Math.abs(Math.sin(next.turned)) < 0.001).toBe(true)
+  }
+})
+
+test('left alone he both walks and rolls, and always ends up at home', async ($, on) => {
+  const { clock } = world(on)
+  await start($)
+  await clock.advance(5000)
+  const ui = await laidOut($)
+  const look = async () => {
+    const boxes = (await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props)
+    const skin = boxes.filter((b: any) => b.backgroundColor === '#d97757')
+    // As a ball he is many short strips; on his feet, few.
+    return { him: Math.min(...skin.map((b: any) => b.left)), isBall: skin.length > 18, count: boxes.length }
+  }
+  const home = (await look()).him
+  let was = home
+  let hasRolled = false
+  let hasWalked = false
+  for (let i = 0; i < 2100; i++) {
+    await ui.advance(80)
+    const now = await look()
+    expect(Math.abs(now.him - was) < 5, `${was} to ${now.him}`).toBe(true)
+    expect(now.count < 160, `${now.count} boxes`).toBe(true)
+    was = now.him
+    if (now.him > home + 15) now.isBall ? hasRolled = true : hasWalked = true
+  }
+  expect([hasRolled, hasWalked]).toEqual([true, true])
+  await ui.unmount()
+})
+
+test('every trick starts and ends at home, stays in bounds and never jumps', async () => {
+  for (const act of [...CORNER, ...BIG]) for (const far of [20, 44]) {
+    const seconds = trickTime(act)
+    const at = (t: number) => trickFrame(act, t, { far, hat: 'santa', hasGlasses: true }, 'neon')
+    expect([at(0).x, at(seconds).x].every(x => Math.abs(x) < 0.01), act).toBe(true)
+    for (let t = 0; t < seconds; t += 0.08) {
+      const { x, rects } = at(t)
+      expect(Math.abs(at(t + 0.08).x - x) < 3.2, `${act} jumps at ${t}`).toBe(true)
+      expect(rects.length > 10 && rects.length < 140, `${act}: ${rects.length}`).toBe(true)
+      // Above y = -4 the desktop app cuts him off.
+      const stray = rects.find(r => !(r.y > -4.2 && r.y + r.h < 13.5 && r.x + x > -4 && r.x + x + r.w < far + 36 && r.w > 0 && r.h > 0))
+      expect(stray, `${act} at ${t}`).toBe(undefined)
+    }
+  }
+})
+
+test('acts are picked at random, none he did lately, and big ones less often', async () => {
+  const count: Record<string, number> = {}
+  let before: typeof ACTS[number][] = []
+  for (let i = 0; i < 4000; i++) {
+    const act = nextAct(before, ACTS, ((i * 7919) % 4001) / 4001)!
+    expect(before.slice(-4).includes(act)).toBe(false)
+    before = [...before, act].slice(-4)
+    count[act] = (count[act] ?? 0) + 1
+  }
+  expect(Object.keys(count)).toHaveLength(ACTS.length)
+  const mean = (list: readonly string[]) => list.reduce((sum, act) => sum + count[act]!, 0) / list.length
+  expect(mean(BIG) < mean(CORNER)).toBe(true)
+  expect(nextAct(['walk'], ['walk'], 0.5)).toBe('walk')
+  expect(nextAct([], [], 0.5)).toBe(null)
+})
+
+test('/clawd play has him do one at once, at either side, and he ends at home', async ($, on) => {
+  const { clock } = world(on, 110_000, { settings: { tricks: true } })
+  await start($)
+  await clock.advance(5000)
+  expect((await say($, 'play chess')).text).toContain('Pick something')
+  for (const side of ['left', 'right']) {
+    await say($, side)
+    const ui = await laidOut($)
+    const boxes = async () => (await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props)
+    const middle = async () => {
+      const skin = (await boxes()).filter((b: any) => b.backgroundColor === '#d97757')
+      return (Math.min(...skin.map((b: any) => b.left)) + Math.max(...skin.map((b: any) => b.left + b.width))) / 2
+    }
+    await ui.advance(400)
+    const home = await middle()
+    await say($, 'play fishing')
+    for (let i = 0; i < 25; i++) await ui.advance(80)
+    expect((await boxes()).some((b: any) => b.backgroundColor === '#a87547')).toBe(true)
+    // Asked for something else half-way, he turns to that.
+    await say($, 'play skateboard')
+    let furthest = 0
+    for (let i = 0; i < 80; i++) {
+      await ui.advance(80)
+      furthest = Math.max(furthest, Math.abs((await middle()) - home))
+    }
+    expect(furthest > 25, `${side}: ${furthest}`).toBe(true)
+    for (let i = 0; i < 60; i++) await ui.advance(80)
+    expect(Math.abs((await middle()) - home) < 1).toBe(true)
+    expect((await boxes()).some((b: any) => b.backgroundColor === '#59b368')).toBe(false)
+    await ui.unmount()
+  }
 })
 
 test('a walk starts and ends in his corner', async () => {

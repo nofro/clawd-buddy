@@ -42,15 +42,15 @@ export function track(values: number[], t: number, o: Loop): number {
   return values[n]!
 }
 
-const rect = (x: number, y: number, w: number, h: number, color: string, alpha?: number): Rect =>
+export const rect = (x: number, y: number, w: number, h: number, color: string, alpha?: number): Rect =>
   alpha === undefined ? { x, y, w, h, color } : { x, y, w, h, color, alpha }
-const move = (list: Rect[], dx: number, dy: number): Rect[] => list.map(r => ({ ...r, x: r.x + dx, y: r.y + dy }))
-const fade = (list: Rect[], alpha: number): Rect[] =>
+export const move = (list: Rect[], dx: number, dy: number): Rect[] => list.map(r => ({ ...r, x: r.x + dx, y: r.y + dy }))
+export const fade = (list: Rect[], alpha: number): Rect[] =>
   alpha <= 0.04 ? [] : list.map(r => ({ ...r, alpha: (r.alpha ?? 1) * Math.min(1, alpha) }))
-const scale = (list: Rect[], sx: number, sy: number, [cx, cy]: Point): Rect[] =>
+export const scale = (list: Rect[], sx: number, sy: number, [cx, cy]: Point): Rect[] =>
   list.map(r => ({ ...r, x: cx + (r.x - cx) * sx, y: cy + (r.y - cy) * sy, w: r.w * sx, h: r.h * sy }))
 /** Turns each piece's centre and keeps the piece upright: a sway in pixels. */
-function turn(list: Rect[], degrees: number, [cx, cy]: Point): Rect[] {
+export function turn(list: Rect[], degrees: number, [cx, cy]: Point): Rect[] {
   const a = (degrees * Math.PI) / 180
   return list.map(r => {
     const dx = r.x + r.w / 2 - cx
@@ -60,7 +60,7 @@ function turn(list: Rect[], degrees: number, [cx, cy]: Point): Rect[] {
 }
 
 /** A line of any slope, stamped in squares. */
-function line(points: Point[], width: number, color: string): Rect[] {
+export function line(points: Point[], width: number, color: string): Rect[] {
   const out: Rect[] = []
   for (let i = 1; i < points.length; i++) {
     const [x0, y0] = points[i - 1]!
@@ -77,7 +77,7 @@ function line(points: Point[], width: number, color: string): Rect[] {
   return out
 }
 
-const disc = (cx: number, cy: number, r: number, color: string): Rect[] => [
+export const disc = (cx: number, cy: number, r: number, color: string): Rect[] => [
   rect(cx - r, cy - r * 0.6, r * 2, r * 1.2, color),
   rect(cx - r * 0.6, cy - r, r * 1.2, r * 2, color),
 ]
@@ -121,6 +121,47 @@ function eyes(pose: Pose, mood: Mood, t: number): Rect[] {
   return drawn
 }
 
+/** One hammer blow: up slowly, down fast, a small bounce. `HIT` is when it lands, in seconds. */
+const BLOW = 0.95
+const HIT = BLOW * 0.66
+const METAL: Point = [16.5, 7.9]
+
+/** Never above his head, where the chat's status line is. */
+function hammer(t: number): Rect[] {
+  const angle = (track([92, 92, 18, 18, 92, 80, 92], t, { dur: BLOW, keyTimes: [0, 0.06, 0.42, 0.52, 0.66, 0.78, 1] }) * Math.PI) / 180
+  const [ax, ay] = [Math.sin(angle), -Math.cos(angle)]
+  const from: Point = [13.5, 6.4]
+  const at = (along: number, across: number): Point => [from[0] + ax * along - ay * across, from[1] + ay * along + ax * across]
+  return [
+    ...line([at(-0.5, 0), at(3.2, 0)], 0.55, '#a87547'), ...line([at(-0.5, 0), at(0.5, 0)], 0.6, '#6f4a28'),
+    ...line([at(3, -1.05), at(3, 0.6)], 1.1, '#8f96a3'), ...line([at(3.25, -0.9), at(3.25, 0.5)], 0.35, '#c3c9d4'),
+    ...line([at(2.75, 0.75), at(3.25, 0.75)], 1.1, '#e4e8ef'),
+  ]
+}
+
+/** The anvil, the glowing piece on it, and what flies off at each blow. */
+function anvil(t: number): Rect[] {
+  const age = t < HIT ? BLOW : (t - HIT) % BLOW
+  const heat = Math.max(0, 1 - age / 0.5)
+  const [x, y] = METAL
+  const sparks = Array.from({ length: 11 }, (_, i) => {
+    const life = 0.3 + (i % 4) * 0.07
+    if (age >= life) return []
+    const side = i % 2 === 0 ? 1 : -1
+    const vx = side > 0 ? 2.4 + ((i * 5) % 7) * 0.25 : -(4 + ((i * 5) % 7) * 1.1)
+    const vy = -(4 + ((i * 3) % 5) * 2.6)
+    const size = 0.5 - 0.25 * (age / life)
+    const color = age < life * 0.3 ? '#fff6d0' : age < life * 0.65 ? SPARK : '#f07f2e'
+    return fade([rect(x + vx * age - size / 2, y + vy * age + 22 * age * age - size / 2, size, size, color)], 1.5 - 1.2 * (age / life))
+  })
+  return [
+    rect(14.3, 8.4, 4, 0.95, '#5b616e'), rect(13.8, 8.55, 0.6, 0.45, '#5b616e'), rect(14.3, 8.4, 4, 0.25, '#8b92a1'),
+    rect(15.4, 9.3, 1.9, 0.9, '#474c57'), rect(14.7, 10.15, 3.3, 0.85, '#383c46'),
+    rect(x - 0.95, y + 0.05, 1.9, 0.5, heat > 0.5 ? '#ffc65c' : '#f07f2e'), rect(x - 0.6, y + 0.12, 1.2, 0.2, heat > 0.2 ? '#fff0c0' : '#ffb14d'),
+    ...(age < 0.1 ? fade(star(x, y, 1.5, '#fff0c0'), 1 - age / 0.14) : []), ...sparks.flat(),
+  ]
+}
+
 function arms(pose: Pose, t: number): Rect[] {
   const l = (y: number, h = 1.2) => rect(2.9, y, 1.3, h, SKIN)
   const r = (y: number, h = 1.2) => rect(12.8, y, 1.3, h, SKIN)
@@ -134,12 +175,7 @@ function arms(pose: Pose, t: number): Rect[] {
     case 'party': return [l(4.3), r(5)]
     case 'web': return [l(6), r(6.6)]
     case 'wave': return [l(6), ...turn([r(2, 3.6)], track([-16, 16, -16], t, { dur: 0.6 }), [13.45, 5.4])]
-    case 'run': {
-      // Swung out to his side and never above his head, where the chat's status line is.
-      const angle = (track([32, 98, 32], t, { dur: 0.5 }) * Math.PI) / 180
-      const tip: Point = [13.4 + 2.3 * Math.sin(angle), 6.6 - 2.3 * Math.cos(angle)]
-      return [l(6), r(6), ...line([[13.4, 6.6], tip], 0.5, '#9a6b3f'), rect(tip[0] - 0.8, tip[1] - 0.65, 1.6, 1.3, GRAY)]
-    }
+    case 'run': return [l(6), r(6), ...hammer(t)]
     case 'lift': {
       const s = track([1, 1, 1.75, 1.75, 1], t, { dur: 1.7, keyTimes: [0, 0.12, 0.45, 0.62, 1] })
       return scale([l(3.5, 3.7), r(3.5, 3.7)], 1, s, [8.5, 7.2])
@@ -181,7 +217,7 @@ function rig(list: Rect[], pose: Pose, mood: Mood, t: number): Rect[] {
     case 'think': return turn(list, by([-1.4, 1.4, -1.4], { dur: 3.6 }), FEET)
     case 'read': return turn(list, by([-1.4, 1.4, -1.4], { dur: 4 }), FEET)
     case 'error': return turn(list, by([-3, 3, -3], { dur: 1.2 }), FEET)
-    case 'run': return move(list, 0, by([0, 0.35, 0], { dur: 0.5 }))
+    case 'run': return move(list, 0, by([0.3, 0, 0, 0.4, 0.3], { dur: BLOW, keyTimes: [0, 0.42, 0.52, 0.68, 1] }))
     case 'web': return turn(list, by([-1.4, 1.4, -1.4], { dur: 3 }), FEET)
     case 'party':
     case 'wave': return move(list, 0, by([0, -1.4, 0, 0], { dur: 1, keyTimes: [0, 0.25, 0.5, 1] }))
@@ -231,6 +267,7 @@ function props(pose: Pose, t: number): Rect[] {
       })
       return [...disc(15, 6.2, 2.2, '#3f8fe0'), ...land, rect(13.9, 4.5, 0.6, 0.5, '#ffffff', 0.6)]
     }
+    case 'run': return anvil(t)
     case 'party': {
       const colors = ['#f0685f', SPARK, '#59b368', '#5aa9e6', '#c77dff']
       const bits = Array.from({ length: 14 }, (_, i) => {
@@ -307,7 +344,7 @@ const TINTS: Record<Tint, [skin: string, shade: string, light: string, blush: st
 }
 const TINTED = [SKIN, SKIN_SHADE, SKIN_LIGHT, BLUSH]
 
-function hatOf(hat: Hat | 'hard'): Rect[] {
+export function hatOf(hat: Hat | 'hard'): Rect[] {
   switch (hat) {
     case 'hard':
       return [rect(5, 3, 7, 1.1, HARD_HAT), rect(8, 2.9, 1, 1.1, '#ffd76a'), rect(3.6, 3.9, 9.8, 0.65, '#d99a0f')]
@@ -324,7 +361,7 @@ function hatOf(hat: Hat | 'hard'): Rect[] {
 }
 /** How high he reaches on his grid: the top of his hat, or of his head. */
 export const topOf = (hat: Hat, pose: Pose): number => Math.min(4, ...hatOf(pose === 'run' ? 'hard' : hat).map(r => r.y))
-const GLASSES = [rect(5, 5, 3, 1.9, '#15151a'), rect(9, 5, 3, 1.9, '#15151a'), rect(4, 5, 9, 0.5, '#15151a'), rect(5.4, 5.4, 0.8, 0.4, '#ffffff', 0.55), rect(9.4, 5.4, 0.8, 0.4, '#ffffff', 0.55)]
+export const GLASSES = [rect(5, 5, 3, 1.9, '#15151a'), rect(9, 5, 3, 1.9, '#15151a'), rect(4, 5, 9, 0.5, '#15151a'), rect(5.4, 5.4, 0.8, 0.4, '#ffffff', 0.55), rect(9.4, 5.4, 0.8, 0.4, '#ffffff', 0.55)]
 
 export type Outfit = { hat?: Hat; hasGlasses?: boolean; color?: Tint; isWalking?: boolean }
 
@@ -351,9 +388,57 @@ export function clawdFrame(pose: Pose, mood: Mood, t: number, outfit: Outfit = {
     ], pose, mood, t),
     ...props(pose, t),
   ]
-  const tint = TINTS[outfit.color ?? 'orange']
-  return drawn.map(r => (TINTED.includes(r.color) ? { ...r, color: tint[TINTED.indexOf(r.color)]! } : r))
+  return dye(drawn, outfit.color)
 }
+
+export function dye(list: Rect[], color: Tint = 'orange'): Rect[] {
+  const tint = TINTS[color]
+  return list.map(r => (TINTED.includes(r.color) ? { ...r, color: tint[TINTED.indexOf(r.color)]! } : r))
+}
+
+/** The ball he rolls as: its radius on his grid, and the size of the squares it is made of. */
+export const BALL = 4
+const CELL = 0.5
+const BALL_FACE = [
+  rect(-2.9, -0.9, 0.5, 0.5, '#ffffff'), rect(1.4, -0.9, 0.5, 0.5, '#ffffff'), rect(-2.9, -0.9, 1.1, 1.5, EYE), rect(1.4, -0.9, 1.1, 1.5, EYE),
+  rect(-3.2, 1.1, 1.1, 0.5, BLUSH), rect(2, 1.1, 1.1, 0.5, BLUSH), rect(-2.6, -2.9, 2.2, 0.5, SKIN_LIGHT),
+]
+
+/** Clawd tucked into a ball, turned by `angle`. Boxes stay upright, so each square looks up what the turn brings under it. */
+export function ballFrame(angle: number, height: number, color?: Tint): Rect[] {
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  const colorAt = (x: number, y: number): string | null => {
+    if (Math.hypot(x, y) > BALL) return null
+    const part = BALL_FACE.find(f => x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h)
+    if (part) return part.color
+    return y > 2.3 && !(y > 2.9 && [-2, -0.6, 0.8, 2].some(foot => Math.abs(x - foot) < 0.35)) ? SKIN_SHADE : SKIN
+  }
+  const out: Rect[] = []
+  for (let y = -BALL; y < BALL; y += CELL) {
+    let last: Rect | null = null
+    for (let x = -BALL; x < BALL; x += CELL) {
+      const [cx, cy] = [x + CELL / 2, y + CELL / 2]
+      const found = colorAt(cx * cos + cy * sin, cy * cos - cx * sin)
+      if (found !== null && last?.color === found) last.w += CELL
+      else if (found === null) last = null
+      else out.push(last = rect(FEET[0] + x, FEET[1] - (BALL - y) * height, CELL, CELL * height, found))
+    }
+  }
+  return dye(out, color)
+}
+
+/** Dust behind him as he rolls towards `direction`. */
+export function dustFrame(t: number, direction: 1 | -1): Rect[] {
+  return Array.from({ length: 5 }, (_, i) => {
+    const p = (t * 2.2 + i / 5) % 1
+    const size = 0.7 - 0.4 * p
+    return rect(FEET[0] - direction * (2 + p * 4 + (i % 2)), 10.4 - p * (1 + (i % 3) * 0.6), size, size, '#cfc4e6', 0.7 * (1 - p))
+  })
+}
+
+/** A frame pressed down onto his feet. */
+export const pressed = (list: Rect[], amount: number): Rect[] => scale(list, 1 - 0.16 * amount, 1 - 0.3 * amount, FEET)
 
 export function colorOf(r: Rect): string {
   if (r.alpha === undefined || r.alpha >= 0.995) return r.color

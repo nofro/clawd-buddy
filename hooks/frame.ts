@@ -198,6 +198,13 @@ function rig(list: Rect[], pose: Pose, mood: Mood, t: number): Rect[] {
   }
 }
 
+/** How far his raised hand has moved at `t`, on his grid: what he holds up moves by the same. */
+export function handShift(pose: Pose, mood: Mood, t: number): { x: number; y: number } {
+  const hand = rect(13, 6, 1, 1, SKIN)
+  const [moved] = rig([hand], pose, mood, t)
+  return { x: moved!.x - hand.x, y: moved!.y - hand.y }
+}
+
 /** What he holds or what floats about him. */
 function props(pose: Pose, t: number): Rect[] {
   switch (pose) {

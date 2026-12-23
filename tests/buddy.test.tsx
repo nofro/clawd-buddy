@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { findEdge, isClear, walkAt } from '../hooks/clawd.tsx'
+import { findEdge, isClear, rippleAt, walkAt } from '../hooks/clawd.tsx'
 import { clawdFrame } from '../hooks/frame.ts'
 import { hasPassedTests, holidayHat, limitLabel, stillValid } from '../hooks/options.ts'
 import { gradeOf, scoreOf } from '../hooks/quality.ts'
@@ -172,7 +172,9 @@ test('he holds up the sign once the rating is a C, unless told not to', async ($
   await clock.advance(5000)
   expect(await handed($)).toMatchObject({ pose: 'idle', hasSign: true })
   const ui = await laidOut($)
-  expect(await ui.find({ type: 'Text', text: /Compact me/, in: 'clawd' })).toBeDefined()
+  const letters = (await ui.findAll({ type: 'Box', in: 'clawd' })).filter((b: any) => b.props.height === 1.3)
+  expect(letters).toHaveLength(13)
+  for (const letter of 'Compactme?') expect(await ui.find({ type: 'Text', text: new RegExp(`^${letter === '?' ? '\\?' : letter}$`), in: 'clawd' }), letter).toBeDefined()
   await ui.unmount()
   await say($, 'sign off')
   expect((await handed($)).hasSign).toBe(false)
@@ -396,6 +398,35 @@ test('on Windows the chime is played by Windows', async ($, on) => {
   await say($, 'sound off')
   await clock.settle()
   expect(ran).toHaveLength(1)
+})
+
+test('his sign bobs with him', async ($, on) => {
+  const { clock } = world(on, 400_000)
+  await start($)
+  await clock.advance(5000)
+  const ui = await laidOut($)
+  const gaps: number[] = []
+  const tops: number[] = []
+  for (let i = 0; i < 30; i++) {
+    await ui.advance(80)
+    const boxes = (await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props)
+    const sign = boxes.find((b: any) => b.height === 1.3)
+    const body = boxes.find((b: any) => b.backgroundColor === '#d97757' && b.width > 7)
+    tops.push(sign.top)
+    gaps.push(body.top - sign.top)
+  }
+  expect(Math.max(...tops) - Math.min(...tops) > 0.1).toBe(true)
+  expect(Math.max(...gaps) - Math.min(...gaps) < 0.001).toBe(true)
+  await ui.unmount()
+})
+
+test('his flag ripples from the stick outwards', async () => {
+  const swing = (i: number, isStickLeft: boolean) => Math.max(...Array.from({ length: 40 }, (_, k) => Math.abs(rippleAt(i, k * 0.08, isStickLeft))))
+  expect(swing(0, true)).toBe(0)
+  expect(swing(12, true) > swing(4, true)).toBe(true)
+  expect(swing(12, false)).toBe(0)
+  // Neighbouring letters never step apart enough to tear the flag.
+  for (let t = 0; t < 3; t += 0.08) for (let i = 1; i < 13; i++) expect(Math.abs(rippleAt(i, t, true) - rippleAt(i - 1, t, true)) < 0.2).toBe(true)
 })
 
 test('a walk starts and ends in his corner', async () => {

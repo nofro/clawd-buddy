@@ -2,7 +2,7 @@
 // pose and reports a click. Runs in the app's drawing frame, with no `$`.
 import type { ClientSurface } from 'claude-code'
 
-import { clawdFrame, colorOf, topOf } from './frame.ts'
+import { clawdFrame, colorOf, handShift, topOf } from './frame.ts'
 import { gradeColor, gradeOf } from './quality.ts'
 import type { BuddyProps, Usage } from './shapes.ts'
 
@@ -72,6 +72,21 @@ export function walkAt(seconds: number, reach: number): { offset: number; isWalk
   return { offset: Math.max(0, reach - (at - REST - out - pause) * PACE), isWalking: true }
 }
 
+const SIGN = ' Compact me? '
+/** How far down, in rows, the flag's column `i` hangs at `seconds`: still at the stick, freest at its far end. */
+export function rippleAt(i: number, seconds: number, isStickLeft: boolean): number {
+  const out = (isStickLeft ? i : SIGN.length - 1 - i) / (SIGN.length - 1)
+  return Math.sin(seconds * 3.4 - out * 3.2) * 0.12 * out
+}
+
+/** The cloth's color at column `i`: lit where a fold faces the light, in shade where it turns away. */
+export function clothAt(i: number, seconds: number, isStickLeft: boolean): string {
+  const out = (isStickLeft ? i : SIGN.length - 1 - i) / (SIGN.length - 1)
+  const shade = (0.5 - 0.5 * Math.cos(seconds * 3.4 - out * 6)) * (0.35 + 0.65 * out)
+  const mix = (from: number, to: number) => Math.round(from + (to - from) * shade).toString(16).padStart(2, '0')
+  return `#${mix(255, 196)}${mix(255, 188)}${mix(255, 214)}`
+}
+
 type Area = { top: number; bottom: number; width: number }
 
 /** Whether no chat text lies where he would stand with his left side at `x`. */
@@ -113,7 +128,7 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
       }
       else if (!isHovered) idled += TICK_MS / 1000
       if (mayWalk && walkAt(idled, range).isWalking) isMoving = true
-      if (!isMoving && latest !== null && CALM.has(latest.pose) && tick % 2 === 1) return
+      if (!isMoving && latest !== null && !latest.hasSign && CALM.has(latest.pose) && tick % 2 === 1) return
       surface.setState({ isHovered, tick })
     })
     surface.onPointer(e => {
@@ -190,25 +205,42 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
   const meters = ratingWidth + metersWidth(hasBars) <= room ? props.usage : []
   const labelWidth = ratingWidth + limitWidth + (meters.length > 0 ? metersWidth(hasBars) : 0)
   const labelLeft = isLeft ? left + WIDTH + 0.5 : left - labelWidth - 0.5
-  const signWidth = 13
-  const signLeft = isLeft ? left + 14.2 * COLUMN : left + 2.8 * COLUMN - signWidth
-  const signTop = edge.y - Math.max(3.2, 7 * ROW + 1.3)
+  const signWidth = SIGN.length
+  const hand = handShift(pose, props.mood, seconds)
+  const stick = 0.4 * props.scale
+  const stickLeft = left + ((isLeft ? 14.2 : 2.8) + hand.x) * COLUMN - (isLeft ? 0 : stick)
+  // The cloth hangs from the stick's far side.
+  const signLeft = isLeft ? stickLeft + stick : stickLeft - signWidth
+  const signTop = edge.y - Math.max(3.2, 7 * ROW + 1.3) + hand.y * ROW
   const outfit = { hat: props.hat, hasGlasses: props.hasGlasses, color: props.color, isWalking }
 
   return (
     <Box width="100%" height="100%">
       {/* An all but invisible pad, so the gaps between his legs and arms take a click too. */}
       <Box position="absolute" left={left + 2.5 * COLUMN} top={row(3)} width={12 * COLUMN} height={8 * ROW} backgroundColor="#00000003" />
-      {props.hasSign ? (
-        <Box position="absolute" left={left + (isLeft ? 14.2 : 2.6) * COLUMN} top={signTop + 1} width={0.4 * props.scale} height={Math.max(0.2, row(7) - signTop - 1)} backgroundColor="#9a6b3f" />
-      ) : null}
+      {props.hasSign ? [
+        <Box position="absolute" left={stickLeft} top={signTop - 0.1} width={stick} height={Math.max(0.2, row(7 + hand.y) - signTop + 0.1)} backgroundColor="#6f4a28" />,
+        <Box position="absolute" left={stickLeft} top={signTop - 0.1} width={stick * 0.65} height={Math.max(0.2, row(7 + hand.y) - signTop + 0.1)} backgroundColor="#a87547" />,
+        <Box position="absolute" left={stickLeft + stick * 0.15} top={signTop - 0.1} width={stick * 0.2} height={Math.max(0.2, row(7 + hand.y) - signTop + 0.1)} backgroundColor="#d3a06d" />,
+        <Box position="absolute" left={stickLeft - stick * 0.25} top={signTop - 0.35} width={stick * 1.5} height={0.3} backgroundColor="#d9a02c" />,
+        <Box position="absolute" left={stickLeft} top={signTop - 0.32} width={stick * 0.5} height={0.12} backgroundColor="#ffe08a" />,
+      ] : null}
       {clawdFrame(pose, props.mood, seconds, outfit).map(r => (
         <Box position="absolute" left={left + r.x * COLUMN} top={row(r.y)} width={r.w * COLUMN} height={r.h * ROW} backgroundColor={colorOf(r)} />
       ))}
       {props.hasSign ? (
-        <Box position="absolute" left={signLeft} top={signTop} width={signWidth} height={1.3} justifyContent="center" alignItems="center" backgroundColor="#ffffff">
-          <Text bold color="#1f1e1d">Compact me?</Text>
-        </Box>
+        [...SIGN].flatMap((letter, i) => {
+          const at = surface.isMotionReduced ? 0 : seconds
+          const top = signTop + (surface.isMotionReduced ? 0 : rippleAt(i, seconds, isLeft))
+          // A hair wider than its letter, so no gap shows between two columns of the flag.
+          const width = i === SIGN.length - 1 ? 1 : 1.08
+          return [
+            <Box position="absolute" left={signLeft + i} top={top + 0.1} width={width} height={1.32} backgroundColor="#8d83a6" />,
+            <Box position="absolute" left={signLeft + i} top={top} width={width} height={1.3} justifyContent="center" alignItems="center" backgroundColor={clothAt(i, at, isLeft)}>
+              {letter === ' ' ? null : <Text bold color="#1f1e1d">{letter}</Text>}
+            </Box>,
+          ]
+        })
       ) : null}
       {labelWidth === 0 ? null : (
         <Box position="absolute" left={labelLeft} top={edge.y - 1.3} width={labelWidth} height={1} flexDirection="row">

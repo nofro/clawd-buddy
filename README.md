@@ -60,6 +60,12 @@ Type `/clawd` to see every option and what is on. The on/off ones switch each ti
 | `/clawd sound` | A soft chime when such a task ends (off at first) |
 | `/clawd pad` | The blank space he keeps under the last message |
 
+## Hats and colors
+
+![Clawd in a Santa hat, wizard hat, party hat and pumpkin, and in neon with sunglasses, pink, gold and gray](assets/looks.gif)
+
+Mix any hat with any color, for example `/clawd hat wizard` and `/clawd color blue`.
+
 ## Credits and license
 
 His poses, their timings and the pose logic are adapted from [Token Optimizer](https://github.com/alexgreensh/token-optimizer) by Alex Greenshpun, under the PolyForm Noncommercial License 1.0.0. Noncommercial use only. Keep [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md) with any copy you share.

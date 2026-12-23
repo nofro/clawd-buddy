@@ -329,8 +329,9 @@ export const register: Register = on => {
     // Old rows, and the newest while Claude works, take no room.
     if (e.surface !== 'desktop' || !settings.pad || e.props.id !== padId || pose?.working) return next(e)
     const { Box } = $.ui.resolve(e)
-    // The app folds away a row that draws nothing; a color nobody can see keeps it standing.
-    return <Box width="100%" height={PAD_ROWS[settings.size]} backgroundColor="#00000001" />
+    // The app folds away a row that draws nothing; a background keeps it standing. It has to be fully
+    // clear: any tint at all counts as chat content, and Clawd would step around his own blank row.
+    return <Box width="100%" height={PAD_ROWS[settings.size]} backgroundColor="#00000000" />
   })
 
   on('ui.render', { component: 'BesidePrompt' }, async ($, e, next) => {

@@ -211,7 +211,8 @@ test('the blank row stands under the last message only while Claude is idle', as
     const ui = await $.ui.mount({ plugin: 'clawd-buddy', component: 'Placed', requestId: id, surface: 'desktop', props: { id, plugin: 'clawd-buddy' } } as any)
     const box = await ui.find({ type: 'Box' })
     await ui.unmount()
-    // Without a color the app takes the row for empty and folds it away.
+    // Without a color the app folds the row away; with a visible one Clawd takes it for text.
+    if (box) expect(box.props.backgroundColor).toBe('#00000000')
     return box?.props.backgroundColor ? box.props.height : undefined
   }
   expect(await height(placed[0]!)).toBe(1.5)
@@ -306,6 +307,48 @@ test('usage stands beside the rating, and the warning takes over when it is hidd
   await ui.unmount()
   await say($, 'usage off')
   expect(await handed($)).toMatchObject({ usage: [], limit: '5h 92%' })
+})
+
+test('his text stays on the same side of him wherever he goes', async ($, on) => {
+  mock.clock(on, { now: 1_000_000 })
+  mock.store(on, {})
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 110_000, window: 1_000_000 }, rateLimits: [{ kind: 'five_hour', percentUsed: 19 }, { kind: 'seven_day', percentUsed: 63 }] } }))
+  on('command.register', () => ({ value: { command: 'clawd' } }))
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  on('ui.place', (_: unknown, e: any) => ({ value: { isPlaced: true, requestId: e.id } }))
+  await start($)
+  const ui = await laidOut($)
+  const look = async () => {
+    const boxes = (await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props)
+    const label = boxes.find((b: any) => b.position === 'absolute' && b.flexDirection === 'row')
+    return { him: Math.min(...boxes.filter((b: any) => b.backgroundColor === '#d97757').map((b: any) => b.left)), label }
+  }
+  const home = await look()
+  for (const columns of [20, 35, 50, 65]) {
+    await ui.setBeneath([{ kind: 'interface', x: 12, y: 5, columns: 98, rows: 1 }, { kind: 'conversation', x: 14, y: 2, columns, rows: 0.9 }], { in: 'clawd' })
+    for (let i = 0; i < 60; i++) await ui.advance(80)
+    const now = await look()
+    expect(now.him > home.him + 10).toBe(true)
+    expect(Math.abs((now.label.left - now.him) - (home.label.left - home.him)) < 1.5, `at ${columns}: ${now.him} and ${now.label.left}`).toBe(true)
+    expect(now.label.left + now.label.width <= 110.5, `at ${columns} it ends at ${now.label.left + now.label.width}`).toBe(true)
+  }
+  await ui.unmount()
+})
+
+test('with nowhere clear he goes home and does not stay stuck', async ($, on) => {
+  world(on)
+  await start($)
+  const ui = await laidOut($)
+  const leftmost = async () => Math.min(...(await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props).filter((b: any) => b.backgroundColor === '#d97757').map((b: any) => b.left))
+  const home = await leftmost()
+  const under = async (columns: number) => {
+    await ui.setBeneath([{ kind: 'interface', x: 12, y: 5, columns: 98, rows: 1 }, { kind: 'conversation', x: 12, y: 2, columns, rows: 1.5 }], { in: 'clawd' })
+    for (let i = 0; i < 70; i++) await ui.advance(80)
+    return leftmost()
+  }
+  expect((await under(40)) > home + 30).toBe(true)
+  expect(Math.abs((await under(98)) - home) < 1).toBe(true)
+  await ui.unmount()
 })
 
 test('a walk starts and ends in his corner', async () => {

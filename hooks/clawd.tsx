@@ -16,10 +16,10 @@ const FEET = 11
 /** How far in from the box's rounded corner he stands. */
 const INSET = 1
 /** How long the rating is, in columns: badge, gap, number. */
-const RATING = 7
+const RATING = 8
 /** A usage meter: name, bar, percent and the gap before the next. */
 const BAR = 4
-const meterWidth = (u: Usage) => u.label.length + 1 + BAR + 1 + 4 + 2
+const meterWidth = (u: Usage, hasBar: boolean) => u.label.length + 1 + (hasBar ? BAR + 1 : 0) + 4 + 2
 const meterColor = (percent: number) => (percent >= 90 ? '#f0685f' : percent >= 75 ? '#e0a030' : '#2f9e55')
 /** Poses calm enough for half the frames. */
 const CALM = new Set(['idle', 'sleep', 'read', 'think', 'web'])
@@ -106,7 +106,11 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
       let isMoving = aside !== asideTarget
       if (isMoving) aside = Math.abs(asideTarget - aside) <= 2 ? asideTarget : aside + Math.sign(asideTarget - aside) * 2
       const mayWalk = latest?.pose === 'idle' && latest.canStroll && !latest.hasSign && latest.mood !== 'panic' && aside === 0
-      if (!mayWalk) idled = 0
+      if (!mayWalk) {
+        // Called away mid-walk: he walks home from there, not in one jump.
+        if (idled > 0 && aside === 0) aside = walkAt(idled, range).offset
+        idled = 0
+      }
       else if (!isHovered) idled += TICK_MS / 1000
       if (mayWalk && walkAt(idled, range).isWalking) isMoving = true
       if (!isMoving && latest !== null && CALM.has(latest.pose) && tick % 2 === 1) return
@@ -150,6 +154,8 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
   let wanted = asideTarget
   if (isClear(surface.beneath, at(0), area)) wanted = 0
   else if (!isClear(surface.beneath, at(asideTarget), area)) {
+    // Nowhere clear at all: his corner is as good as anywhere.
+    wanted = 0
     for (let offset = 1; offset <= furthest; offset += 1) {
       if (!isClear(surface.beneath, at(offset), area)) continue
       // As far past it as stays clear.
@@ -175,14 +181,15 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
   // Under reduced motion he holds a still frame, one with every prop showing.
   const seconds = surface.isMotionReduced ? 0.6 : (Math.max(0, tick - poseTick) * TICK_MS) / 1000
   const say = isHovered && pose !== 'compact' ? 'Compact' : isWaving ? 'Done!' : null
+  // His text goes where he goes, always on the same side of him; short of room it drops the bars, then the usage.
+  const room = isLeft ? edge.x + edge.columns - (left + WIDTH + 0.5) : left - 0.5 - edge.x
+  const ratingWidth = say !== null || props.score !== null ? RATING : 0
   const limitWidth = props.limit === null ? 0 : props.limit.length + 1
-  const metersWidth = props.usage.reduce((sum, u) => sum + meterWidth(u), 0)
-  const labelWidth = metersWidth + (say !== null || props.score !== null ? RATING : 0) + limitWidth
-  // On the side away from his corner, or the other one where he has walked too far for that.
-  const after = left + WIDTH + 0.5
-  const before = left - labelWidth - 0.5
-  const isAfter = isLeft ? after + labelWidth <= edge.x + edge.columns || before < edge.x : before < edge.x
-  const labelLeft = isAfter ? after : before
+  const metersWidth = (hasBars: boolean) => props.usage.reduce((sum, u) => sum + meterWidth(u, hasBars), 0)
+  const hasBars = ratingWidth + metersWidth(true) <= room
+  const meters = ratingWidth + metersWidth(hasBars) <= room ? props.usage : []
+  const labelWidth = ratingWidth + limitWidth + (meters.length > 0 ? metersWidth(hasBars) : 0)
+  const labelLeft = isLeft ? left + WIDTH + 0.5 : left - labelWidth - 0.5
   const signWidth = 13
   const signLeft = isLeft ? left + 14.2 * COLUMN : left + 2.8 * COLUMN - signWidth
   const signTop = edge.y - Math.max(3.2, 7 * ROW + 1.3)
@@ -215,13 +222,13 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
               <Text bold color="text">{` ${props.score}`}</Text>
             </Box>
           )}
-          {props.usage.map(u => (
-            <Box width={meterWidth(u)} height={1} flexDirection="row" alignItems="center">
+          {meters.map(u => (
+            <Box width={meterWidth(u, hasBars)} height={1} flexDirection="row" alignItems="center">
               <Box width={u.label.length + 1} height={1}><Text color="text">{u.label}</Text></Box>
-              <Box width={BAR} height={0.35} backgroundColor="#ffffff40">
+              {hasBars ? <Box width={BAR} height={0.35} backgroundColor="#ffffff40">
                 <Box width={(BAR * Math.min(100, Math.max(0, u.percent))) / 100} height={0.35} backgroundColor={meterColor(u.percent)} />
-              </Box>
-              <Box width={5} height={1} paddingLeft={1}><Text bold color={u.percent >= 75 ? meterColor(u.percent) : 'text'}>{`${u.percent}%`}</Text></Box>
+              </Box> : null}
+              <Box width={hasBars ? 5 : 4} height={1} paddingLeft={hasBars ? 1 : 0}><Text bold color={u.percent >= 75 ? meterColor(u.percent) : 'text'}>{`${u.percent}%`}</Text></Box>
             </Box>
           ))}
           {props.limit === null ? null : <Text bold color="#f0685f">{props.limit}</Text>}

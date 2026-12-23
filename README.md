@@ -1,5 +1,9 @@
 # Clawd Buddy
 
+![Clawd standing on the message box, thinking, reading, writing code, running commands, searching the web, celebrating, compacting and napping](assets/clawd.gif)
+
+*Drawn from the mod's own animation code, with example numbers.*
+
 A little animated Clawd who stands on top of the message box in the Claude desktop app and acts out what Claude is doing. Click him to compact the chat.
 
 This is a fan-made mod. It is not made or endorsed by Anthropic.

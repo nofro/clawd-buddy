@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { findEdge, isClear, walkAt } from '../hooks/clawd.tsx'
 import { clawdFrame } from '../hooks/frame.ts'
-import { hasPassedTests, holidayHat, limitLabel } from '../hooks/options.ts'
+import { hasPassedTests, holidayHat, limitLabel, stillValid } from '../hooks/options.ts'
 import { gradeOf, scoreOf } from '../hooks/quality.ts'
 
 const SPOT = {
@@ -349,6 +349,30 @@ test('with nowhere clear he goes home and does not stay stuck', async ($, on) =>
   expect((await under(40)) > home + 30).toBe(true)
   expect(Math.abs((await under(98)) - home) < 1).toBe(true)
   await ui.unmount()
+})
+
+test('after a restart he shows the last usage seen until Claude reports it again', async ($, on) => {
+  const hour = 3_600_000
+  world(on, 110_000, { usage: { at: 900_000, limits: [
+    { kind: 'five_hour', percentUsed: 19, resetsAt: new Date(1_000_000 + hour).toISOString() }, { kind: 'seven_day', percentUsed: 63 },
+  ] } })
+  await start($)
+  expect((await handed($)).usage).toEqual([{ label: '5h', percent: 19 }, { label: 'week', percent: 63 }])
+})
+
+test('usage seen now is kept, and a limit that has reset since is not shown', async ($, on) => {
+  let kept: any
+  mock.clock(on, { now: 1_000_000 })
+  on('store.get', () => ({ value: undefined }))
+  on('store.set', (_: unknown, e: any) => { if (e.key === 'usage') kept = e.value; return { value: undefined } })
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1, window: 1_000_000 }, rateLimits: [{ kind: 'five_hour', percentUsed: 19, resetsAt: new Date(2_000_000).toISOString() }] } }))
+  on('command.register', () => ({ value: { command: 'clawd' } }))
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  await start($)
+  expect(kept.limits).toHaveLength(1)
+  expect(stillValid(kept, 1_500_000)).toHaveLength(1)
+  expect(stillValid(kept, 2_500_000)).toHaveLength(0)
+  expect(stillValid('junk', 0)).toEqual([])
 })
 
 test('a walk starts and ends in his corner', async () => {

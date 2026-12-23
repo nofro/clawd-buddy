@@ -62,6 +62,20 @@ export function usageOf(limits: readonly { kind: string; percentUsed: number }[]
   })
 }
 
+export type Reading = { kind: string; percentUsed: number; resetsAt?: string }
+const WINDOW_MS: Record<string, number> = { five_hour: 5 * 3_600_000, seven_day: 7 * 86_400_000 }
+/** What of a kept reading still holds at `now`: a limit that has reset since says nothing any more. */
+export function stillValid(kept: unknown, now: number): Reading[] {
+  const { at, limits } = (kept ?? {}) as { at?: unknown; limits?: unknown }
+  if (typeof at !== 'number' || !Array.isArray(limits)) return []
+  return (limits as Partial<Reading>[]).flatMap(l => {
+    if (typeof l?.kind !== 'string' || typeof l.percentUsed !== 'number') return []
+    const reset = typeof l.resetsAt === 'string' ? Date.parse(l.resetsAt) : NaN
+    const ends = Number.isFinite(reset) ? reset : at + (WINDOW_MS[l.kind] ?? 86_400_000)
+    return ends > now ? [l as Reading] : []
+  })
+}
+
 const TEST_COMMAND = /\b(test|tests|vitest|jest|pytest|unittest|mocha|rspec|phpunit|ctest|playwright)\b/i
 /** Whether a finished command was a test run in which something passed and nothing failed. */
 export function hasPassedTests(command: string, output: string): boolean {

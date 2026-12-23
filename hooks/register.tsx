@@ -4,11 +4,12 @@ import type { EngineInterface, Register, SessionUsage } from 'claude-code'
 
 import { DEBOUNCE_MS, initialPose, reducePose, type PoseEvent, type PoseState } from './pose.ts'
 import { scoreOf } from './quality.ts'
-import { DEFAULTS, HATS, SIZES, SWITCHES, TINTS, hasPassedTests, holidayHat, limitLabel, settingsFrom, usageOf } from './options.ts'
+import { DEFAULTS, HATS, SIZES, SWITCHES, TINTS, hasPassedTests, holidayHat, limitLabel, settingsFrom, stillValid, usageOf } from './options.ts'
 import type { BuddyProps, Extras, Health, Mood, Pose, Settings, Size } from './shapes.ts'
 
 const COMMAND = 'clawd'
 const SETTINGS_KEY = 'settings'
+const USAGE_KEY = 'usage'
 const COMMAND_PLUGIN = 'clawd-buddy'
 const SCALES: Record<Size, number> = { small: 1, medium: 1.6, large: 2.2 }
 const PAD_ROWS: Record<Size, number> = { small: 0.5, medium: 1.5, large: 3 }
@@ -33,6 +34,7 @@ let shown = ''
 let isSettling = false
 let isCompacting = false
 let isTicking = false
+let keptUsage = ''
 let turnStarted = 0
 
 async function feed($: EngineInterface, event: PoseEvent): Promise<void> {
@@ -71,6 +73,22 @@ function healthOf(usage: Pick<SessionUsage, 'context' | 'rateLimits'>): Health {
   }
 }
 
+/** Claude reports the limits only once a session has had a reply, so the last ones seen, in any chat, stand in until then. */
+async function setUsage($: EngineInterface, usage: Pick<SessionUsage, 'context' | 'rateLimits'>): Promise<void> {
+  let rateLimits = usage.rateLimits
+  try {
+    const now = await $.clock.now()
+    if (rateLimits.length === 0) rateLimits = stillValid(await $.store.get(USAGE_KEY), now)
+    else if (JSON.stringify(rateLimits) !== keptUsage) {
+      keptUsage = JSON.stringify(rateLimits)
+      await $.store.set(USAGE_KEY, { at: now, limits: rateLimits.map(({ kind, percentUsed, resetsAt }) => ({ kind, percentUsed, ...(resetsAt === undefined ? {} : { resetsAt }) })) })
+    }
+  } catch {
+    // Nothing kept: he shows what there is.
+  }
+  await setHealth($, healthOf({ ...usage, rateLimits }))
+}
+
 async function setHealth($: EngineInterface, next: Health): Promise<void> {
   const now = await read($, healthAtom)
   if (now.score !== next.score || now.limit !== next.limit || JSON.stringify(now.usage) !== JSON.stringify(next.usage)) await update($, healthAtom, () => next)
@@ -81,7 +99,7 @@ async function measure($: EngineInterface): Promise<void> {
   try {
     await setExtras($, { holiday: holidayHat(await $.clock.now()) })
     const usage = await $.session.usage()
-    await setHealth($, healthOf(usage))
+    await setUsage($, usage)
     const isCold = usage.promptCache !== undefined && !usage.promptCache.isWarm
     if (isCold !== (live?.cold ?? false)) await feed($, { type: 'cache-cold-changed', cold: isCold })
   } catch {
@@ -279,7 +297,7 @@ export const register: Register = on => {
       const after = 'tokensAfter' in result ? result.tokensAfter : undefined
       if (typeof after === 'number') {
         const usage = await $.session.usage().catch(() => null)
-        if (usage) await setHealth($, healthOf({ ...usage, context: { ...usage.context, tokens: after } }))
+        if (usage) await setUsage($, { ...usage, context: { ...usage.context, tokens: after } })
       }
       return result
     } finally {
@@ -288,7 +306,7 @@ export const register: Register = on => {
   })
 
   on('session.measure', async ($, e, next) => {
-    await setHealth($, healthOf(e)).catch(() => undefined)
+    await setUsage($, e).catch(() => undefined)
     return next(e)
   })
 

@@ -15,7 +15,7 @@ This is a fan-made mod. It is not made or endorsed by Anthropic.
 - **Rates the context:** a badge from S (fresh) to F (full). It is an estimate based only on how full the context is.
 - **Shows your usage:** how much of your 5-hour and weekly limits is used, when Claude reports it.
 - **Asks for a clean-up:** holds up a "Compact me?" sign when the rating drops to a C.
-- **Stays out of the way:** steps aside when chat text is under him.
+- **Goes for a stroll:** walks along the message box and back when Claude is idle.
 
 He hides while Claude is asking you something, because the app clears that spot.
 

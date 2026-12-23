@@ -234,63 +234,6 @@ test('the blank row stands under the last message only while Claude is idle', as
   expect(await height(placed[1]!)).toBeUndefined()
 })
 
-test('he steps aside for text in his corner', async ($, on) => {
-  world(on)
-  await start($)
-  const ui = await laidOut($)
-  const leftmost = async () => Math.min(...(await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props).filter((b: any) => b.backgroundColor === '#d97757').map((b: any) => b.left))
-  const home = await leftmost()
-  await ui.setBeneath([{ kind: 'interface', x: 12, y: 5, columns: 98, rows: 1 }, { kind: 'conversation', x: 12, y: 3, columns: 30, rows: 1 }], { in: 'clawd' })
-  for (let i = 0; i < 60; i++) await ui.advance(80)
-  expect((await leftmost()) >= 42, `at ${await leftmost()}`).toBe(true)
-  await ui.setBeneath([{ kind: 'interface', x: 12, y: 5, columns: 98, rows: 1 }], { in: 'clawd' })
-  for (let i = 0; i < 60; i++) await ui.advance(80)
-  expect(Math.abs((await leftmost()) - home) < 1, `home ${home}, at ${await leftmost()}`).toBe(true)
-  await ui.unmount()
-})
-
-test('the brim of text just touching his hat moves him too', async ($, on) => {
-  world(on)
-  await start($)
-  await say($, 'hat santa')
-  const ui = await laidOut($)
-  // As in the app: the words end 3.6 rows above the box, his hat reaches 4.2.
-  await ui.setBeneath([{ kind: 'interface', x: 12, y: 5, columns: 98, rows: 1 }, { kind: 'conversation', x: 14, y: 0.6, columns: 24, rows: 0.8 }], { in: 'clawd' })
-  for (let i = 0; i < 60; i++) await ui.advance(80)
-  const lefts = (await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props).filter((b: any) => b.backgroundColor === '#d97757').map((b: any) => b.left)
-  expect(Math.min(...lefts) >= 37, `at ${Math.min(...lefts)}`).toBe(true)
-  await ui.unmount()
-})
-
-test('text that grows into him moves him again, and a little growth does not', async ($, on) => {
-  world(on)
-  await start($)
-  const ui = await laidOut($)
-  const settle = async (columns: number) => {
-    await ui.setBeneath([{ kind: 'interface', x: 12, y: 5, columns: 98, rows: 1 }, { kind: 'conversation', x: 14, y: 2, columns, rows: 0.9 }], { in: 'clawd' })
-    for (let i = 0; i < 60; i++) await ui.advance(80)
-    return Math.min(...(await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props).filter((b: any) => b.backgroundColor === '#d97757').map((b: any) => b.left))
-  }
-  const first = await settle(20)
-  expect(first >= 34, `at ${first}`).toBe(true)
-  expect(Math.abs((await settle(24)) - first) < 1).toBe(true)
-  expect((await settle(45)) >= 59).toBe(true)
-  await ui.unmount()
-})
-
-test('a counter that never stands still does not hold him in place', async ($, on) => {
-  world(on)
-  await start($)
-  const ui = await laidOut($)
-  const leftmost = async () => Math.min(...(await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props).filter((b: any) => b.backgroundColor === '#d97757').map((b: any) => b.left))
-  for (let i = 0; i < 40; i++) {
-    await ui.setBeneath([{ kind: 'interface', x: 12, y: 5, columns: 98, rows: 1 }, { kind: 'conversation', x: 14, y: 2, columns: 24 + (i % 3) * 1.3, rows: 0.9 }], { in: 'clawd' })
-    await ui.advance(80)
-  }
-  expect((await leftmost()) >= 40, `at ${await leftmost()}`).toBe(true)
-  await ui.unmount()
-})
-
 test('with his hat off, his working poses stay under the status line', async () => {
   for (const pose of ['think', 'read', 'type', 'write', 'run', 'web'] as const)
     for (let t = 0; t < 6; t += 0.08)
@@ -314,45 +257,108 @@ test('usage stands beside the rating, and the warning takes over when it is hidd
   expect(await handed($)).toMatchObject({ usage: [], limit: '5h 92%' })
 })
 
-test('his text stays on the same side of him wherever he goes', async ($, on) => {
-  mock.clock(on, { now: 1_000_000 })
-  mock.store(on, {})
-  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 110_000, window: 1_000_000 }, rateLimits: [{ kind: 'five_hour', percentUsed: 19 }, { kind: 'seven_day', percentUsed: 63 }] } }))
-  on('command.register', () => ({ value: { command: 'clawd' } }))
-  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
-  on('ui.place', (_: unknown, e: any) => ({ value: { isPlaced: true, requestId: e.id } }))
+test('he strolls over his own text, which stays put, and out at its far side', async ($, on) => {
+  const { clock } = world(on, 110_000, { usage: { at: 1_000_000, limits: [{ kind: 'five_hour', percentUsed: 26 }, { kind: 'seven_day', percentUsed: 64 }] } })
   await start($)
+  await clock.advance(5000)
   const ui = await laidOut($)
   const look = async () => {
     const boxes = (await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props)
-    const label = boxes.find((b: any) => b.position === 'absolute' && b.flexDirection === 'row')
-    return { him: Math.min(...boxes.filter((b: any) => b.backgroundColor === '#d97757').map((b: any) => b.left)), label }
+    const label = boxes.findIndex((b: any) => b.position === 'absolute' && b.flexDirection === 'row')
+    const body = boxes.findIndex((b: any) => b.backgroundColor === '#d97757')
+    return { him: Math.min(...boxes.filter((b: any) => b.backgroundColor === '#d97757').map((b: any) => b.left)), label: boxes[label], isInFront: body > label }
   }
   const home = await look()
-  for (const columns of [20, 35, 50, 65]) {
-    await ui.setBeneath([{ kind: 'interface', x: 12, y: 5, columns: 98, rows: 1 }, { kind: 'conversation', x: 14, y: 2, columns, rows: 0.9 }], { in: 'clawd' })
-    for (let i = 0; i < 60; i++) await ui.advance(80)
+  let far = home.him
+  for (let i = 0; i < 660; i++) {
+    await ui.advance(80)
+    if (i % 5 !== 0) continue
     const now = await look()
-    expect(now.him > home.him + 10).toBe(true)
-    expect(Math.abs((now.label.left - now.him) - (home.label.left - home.him)) < 1.5, `at ${columns}: ${now.him} and ${now.label.left}`).toBe(true)
-    expect(now.label.left + now.label.width <= 110.5, `at ${columns} it ends at ${now.label.left + now.label.width}`).toBe(true)
+    expect(now.label.left).toBe(home.label.left)
+    expect(now.isInFront).toBe(true)
+    far = Math.max(far, now.him)
   }
+  expect(far >= home.label.left + home.label.width, `${far} against ${home.label.left + home.label.width}`).toBe(true)
   await ui.unmount()
 })
 
-test('with nowhere clear he goes home and does not stay stuck', async ($, on) => {
-  world(on)
+test('scrolling the chat while he is out never makes him or his text jump', async ($, on) => {
+  const { clock } = world(on, 110_000, { usage: { at: 1_000_000, limits: [{ kind: 'five_hour', percentUsed: 26 }, { kind: 'seven_day', percentUsed: 64 }] } })
   await start($)
+  await clock.advance(5000)
+  const box = { kind: 'interface' as const, x: 12, y: 5, columns: 98, rows: 1 }
+  const look = async (ui: any) => {
+    const boxes = (await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props)
+    return {
+      him: Math.min(...boxes.filter((b: any) => b.backgroundColor === '#d97757').map((b: any) => b.left)),
+      text: boxes.find((b: any) => b.position === 'absolute' && b.flexDirection === 'row').left,
+    }
+  }
+  // All covered, clear only past a short line, and lines coming and going as they do in a scroll.
+  const scrolls = [[96], [20], [96, 0, 30, 0, 96, 60, 0]]
+  for (const lines of scrolls) {
+    const ui = await laidOut($)
+    let was = await look(ui)
+    const home = was.him
+    let isOut = false
+    for (let i = 0, since = 0; i < 1300; i++) {
+      await ui.advance(80)
+      const now = await look(ui)
+      expect(Math.abs(now.him - was.him) < 3, `him ${was.him} to ${now.him} at ${i} of ${lines}`).toBe(true)
+      expect(Math.abs(now.text - was.text) < 3.1, `text ${was.text} to ${now.text} at ${i} of ${lines}`).toBe(true)
+      was = now
+      isOut ||= now.him > home + 15
+      if (isOut && since++ % 6 === 0) {
+        const columns = lines[Math.floor(since / 6) % lines.length]!
+        await ui.setBeneath(columns === 0 ? [box] : [box, { kind: 'conversation', x: 13, y: 2, columns, rows: 1.5 }], { in: 'clawd' })
+      }
+    }
+    expect(isOut).toBe(true)
+    await ui.setBeneath([box], { in: 'clawd' })
+    for (let i = 0; i < 700 && (await look(ui)).him > home + 1; i++) await ui.advance(80)
+    expect((await look(ui)).him <= home + 1).toBe(true)
+    await ui.unmount()
+  }
+})
+
+test('text over his corner never moves him, at rest or at work', async ($, on) => {
+  const { clock } = world(on)
+  await start($)
+  await clock.advance(5000)
   const ui = await laidOut($)
   const leftmost = async () => Math.min(...(await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props).filter((b: any) => b.backgroundColor === '#d97757').map((b: any) => b.left))
   const home = await leftmost()
-  const under = async (columns: number) => {
-    await ui.setBeneath([{ kind: 'interface', x: 12, y: 5, columns: 98, rows: 1 }, { kind: 'conversation', x: 12, y: 2, columns, rows: 1.5 }], { in: 'clawd' })
-    for (let i = 0; i < 70; i++) await ui.advance(80)
-    return leftmost()
+  const stays = async () => {
+    for (let i = 0; i < 100; i++) {
+      await ui.advance(80)
+      expect(Math.abs((await leftmost()) - home) < 3).toBe(true)
+    }
   }
-  expect((await under(40)) > home + 30).toBe(true)
-  expect(Math.abs((await under(98)) - home) < 1).toBe(true)
+  await ui.setBeneath([{ kind: 'interface', x: 12, y: 5, columns: 98, rows: 1 }, { kind: 'conversation', x: 14, y: 2, columns: 30, rows: 1.5 }], { in: 'clawd' })
+  await stays()
+  await ($ as any).turn.start({ turnId: 't', model: 'm' })
+  await stays()
+  await ui.unmount()
+})
+
+test('called to work mid-walk, he walks home without a jump', async ($, on) => {
+  const { clock } = world(on)
+  await start($)
+  await clock.advance(5000)
+  const ui = await laidOut($)
+  const leftmost = async () => Math.min(...(await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props).filter((b: any) => b.backgroundColor === '#d97757').map((b: any) => b.left))
+  const home = await leftmost()
+  for (let i = 0; i < 600 && (await leftmost()) < home + 20; i++) await ui.advance(80)
+  let was = await leftmost()
+  expect(was >= home + 20).toBe(true)
+  await ($ as any).turn.start({ turnId: 't', model: 'm' })
+  for (let i = 0; i < 40; i++) {
+    const now = await leftmost()
+    expect(Math.abs(now - was) < 4, `${was} to ${now}`).toBe(true)
+    was = now
+    await ui.advance(80)
+  }
+  expect(Math.abs(was - home) < 3).toBe(true)
   await ui.unmount()
 })
 
@@ -427,6 +433,55 @@ test('his flag ripples from the stick outwards', async () => {
   expect(swing(12, false)).toBe(0)
   // Neighbouring letters never step apart enough to tear the flag.
   for (let t = 0; t < 3; t += 0.08) for (let i = 1; i < 13; i++) expect(Math.abs(rippleAt(i, t, true) - rippleAt(i - 1, t, true)) < 0.2).toBe(true)
+})
+
+test('he strolls with his flag, and it goes with him', async ($, on) => {
+  const { clock } = world(on, 400_000)
+  await start($)
+  await clock.advance(5000)
+  const ui = await laidOut($)
+  const spots = async () => {
+    const boxes = (await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props)
+    return {
+      him: Math.min(...boxes.filter((b: any) => b.backgroundColor === '#d97757').map((b: any) => b.left)),
+      flag: Math.min(...boxes.filter((b: any) => b.height === 1.3).map((b: any) => b.left)),
+    }
+  }
+  const home = await spots()
+  let far = home
+  for (let i = 0; i < 640; i++) {
+    await ui.advance(80)
+    if (i % 5 !== 0) continue
+    const now = await spots()
+    expect(Math.abs(now.flag - now.him - (home.flag - home.him)) < 1.5).toBe(true)
+    if (now.him > far.him) far = now
+  }
+  expect(far.him > home.him + 20).toBe(true)
+  expect(far.flag + 13 <= 110).toBe(true)
+  await ui.unmount()
+})
+
+test('the unseen strip at the foot of the chat does not keep him home', async ($, on) => {
+  const { clock } = world(on)
+  await start($)
+  await clock.advance(5000)
+  const ui = await $.ui.mount(SPOT)
+  await ui.resize({ columns: 184, rows: 7, in: 'clawd' })
+  // As measured in the desktop app.
+  const seen = [
+    { kind: 'interface' as const, x: 0, y: 0, columns: 38.5, rows: 7 }, { kind: 'interface' as const, x: 75.2, y: 6, columns: 107.5, rows: 1 },
+    { kind: 'conversation' as const, x: 71.8, y: 4, columns: 112.2, rows: 2 },
+  ]
+  const leftmost = async () => Math.min(...(await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props).filter((b: any) => b.backgroundColor === '#d97757').map((b: any) => b.left))
+  await ui.setBeneath(seen, { in: 'clawd' })
+  const home = await leftmost()
+  let far = home
+  for (let i = 0; i < 480; i++) {
+    await ui.advance(80)
+    if (i % 5 === 0) far = Math.max(far, await leftmost())
+  }
+  expect(far > home + 20).toBe(true)
+  await ui.unmount()
 })
 
 test('a walk starts and ends in his corner', async () => {

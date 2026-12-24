@@ -1,5 +1,5 @@
 // What Clawd gets up to when left alone: small acts in his corner, and bigger ones along the message box.
-// Each is drawn on his own grid (see frame.ts), facing right; the drawing mirrors it for the right-hand corner.
+// Each is drawn on his own grid (see frame.ts), facing right.
 import { disc, dye, fade, GLASSES, hatOf, line, move, rect, scale, track, turn } from './frame.ts'
 import type { Rect } from './frame.ts'
 import type { Act, Hat, Tint } from './shapes.ts'

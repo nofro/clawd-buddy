@@ -2,8 +2,8 @@
 import type { Hat, Settings, Size, Tint, Usage } from './shapes.ts'
 
 export const DEFAULTS: Settings = {
-  showQuality: true, side: 'left', stats: 'beside', size: 'medium', sign: true, stroll: true, tricks: true, alert: true, sound: false,
-  limits: true, usage: true, chill: true, warm: false, actions: true, pad: true, glasses: false, hat: 'auto', color: 'orange',
+  showQuality: true, size: 'medium', sign: true, stroll: true, tricks: true, alert: true, sound: true,
+  limits: true, usage: true, chill: true, warm: false, actions: true, pad: true, glasses: false, hat: 'none', color: 'orange',
 }
 export const SIZES: readonly Size[] = ['small', 'medium', 'large']
 export const HATS: readonly (Hat | 'auto')[] = ['auto', 'none', 'santa', 'pumpkin', 'party', 'wizard']
@@ -31,8 +31,6 @@ export const SWITCHES: Record<string, { key: Switch; label: string }> = {
 export function settingsFrom(saved: Partial<Settings> | undefined): Settings {
   const next = { ...DEFAULTS }
   for (const { key } of Object.values(SWITCHES)) if (typeof saved?.[key] === 'boolean') next[key] = saved[key]!
-  if (saved?.side === 'right') next.side = 'right'
-  if (saved?.stats === 'right') next.stats = 'right'
   next.size = SIZES.find(v => v === saved?.size) ?? next.size
   next.hat = HATS.find(v => v === saved?.hat) ?? next.hat
   next.color = TINTS.find(v => v === saved?.color) ?? next.color

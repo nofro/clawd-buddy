@@ -99,6 +99,9 @@ let away = 0
 let seenAlert: number | null = null
 let wasAway = false
 let backTicks = 0
+/** Columns he stands out of his corner to leave the app's line there readable, and how many he should. */
+let shift: number | null = null
+let aside = 0
 
 /** The top edge of the message box, or of whatever is stacked on it. */
 export function findEdge(surface: Pick<ClientSurface<Local>, 'beneath' | 'columns' | 'rows'>): { x: number; y: number; columns: number } | null {
@@ -159,14 +162,14 @@ export function rollAt(seconds: number, reach: number, turns: number): Roll {
 
 const SIGN = ' Compact me? '
 /** How far down, in rows, the flag's column `i` hangs at `seconds`: still at the stick, freest at its far end. */
-export function rippleAt(i: number, seconds: number, isStickLeft: boolean): number {
-  const out = (isStickLeft ? i : SIGN.length - 1 - i) / (SIGN.length - 1)
+export function rippleAt(i: number, seconds: number): number {
+  const out = i / (SIGN.length - 1)
   return Math.sin(seconds * 3.4 - out * 3.2) * 0.12 * out
 }
 
 /** The cloth's color at column `i`: lit where a fold faces the light, in shade where it turns away. */
-export function clothAt(i: number, seconds: number, isStickLeft: boolean): string {
-  const out = (isStickLeft ? i : SIGN.length - 1 - i) / (SIGN.length - 1)
+export function clothAt(i: number, seconds: number): string {
+  const out = i / (SIGN.length - 1)
   const shade = (0.5 - 0.5 * Math.cos(seconds * 3.4 - out * 6)) * (0.35 + 0.65 * out)
   const mix = (from: number, to: number) => Math.round(from + (to - from) * shade).toString(16).padStart(2, '0')
   return `#${mix(255, 196)}${mix(255, 188)}${mix(255, 214)}`
@@ -212,10 +215,14 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
       if (surface.isMotionReduced) return
       const hover = surface.state?.hover ?? null
       const isHovered = hover !== null
-      const isFree = latest !== null && latest.pose === 'idle' && latest.mood !== 'panic' && away === 0
+      const isFree = latest !== null && latest.pose === 'idle' && latest.mood !== 'panic' && away === 0 && !latest.isAside && aside === 0 && (shift ?? 0) === 0
       const asked = latest !== null && latest.play !== null && latest.play.at !== seenPlay ? latest.play : null
       let isMoving = away > 0
       away = Math.max(0, away - 2)
+      if (shift !== null && shift !== aside) {
+        shift += Math.max(-2, Math.min(2, aside - shift))
+        isMoving = true
+      }
       if (!isFree || (asked !== null && acting() !== null)) {
         // Called away: he walks home from where he is, not in one jump.
         if (idled > 0) away = outing()
@@ -270,8 +277,7 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
   const COLUMN = UNIT_COLUMN * props.scale
   const ROW = UNIT_ROW * props.scale
   const WIDTH = 18 * COLUMN
-  const isLeft = props.side === 'left'
-  const home = isLeft ? edge.x + INSET : edge.x + edge.columns - INSET - WIDTH
+  const home = edge.x + INSET
   const row = (y: number) => edge.y - (FEET - y) * ROW
 
   // The app paints an unseen strip along the foot of the chat, wider than the message box. Chat text never is.
@@ -279,15 +285,13 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
 
   // Out from his corner, as far as there is no text in the way.
   const area: Area = { top: row(topOf(props.hat, pose) - 0.5), bottom: edge.y - 0.1, width: 13 * COLUMN }
-  const at = (offset: number) => home + (isLeft ? offset : -offset) + 2.5 * COLUMN
+  const at = (offset: number) => home + offset + 2.5 * COLUMN
 
   // Over his figures the hint says what a click does, and they stay put under the pointer.
   const say = hover === 'usage' || hover === 'chill' ? null : isHovered && pose !== 'compact' ? 'Compact' : isWaving ? 'Done!' : null
-  // His text stays in his corner while he strolls over it; short of room it drops the bars, then the usage.
-  // At the far end they are out of his way; standing at the right himself, he has them beside him anyway.
-  const isApart = props.stats === 'right' && isLeft
-  const room = isLeft ? edge.x + edge.columns - (home + WIDTH + GAP) : home - GAP - edge.x
-  const ratingWidth = (say !== null && !isApart) || props.score !== null ? RATING : 0
+  // His figures stand at the far end of the box, out of his way; short of room they drop the bars, then the usage.
+  const room = edge.x + edge.columns - (home + WIDTH + GAP)
+  const ratingWidth = props.score !== null ? RATING : 0
   const limitWidth = props.limit === null ? 0 : props.limit.length + 1
   const metersWidth = (hasBars: boolean) => props.usage.reduce((sum, u) => sum + meterWidth(u, hasBars), 0)
   const hasBars = ratingWidth + metersWidth(true) <= room
@@ -298,15 +302,20 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
   const labelWidth = figuresWidth + (chillLabel === null ? 0 : chillWidth(chillLabel))
   // Cells the last figure leaves empty after it, so that its own edge meets the end of the box.
   // At the far end the word on the cache comes first, so the figures stay at the end of the box.
-  const lead = isApart && chillLabel !== null ? chillWidth(chillLabel) : 0
-  const spare = chill !== null && lead === 0 ? 1 : props.limit !== null ? 1 : meters.length > 0 ? 6 - `${meters.at(-1)!.percent}%`.length : RATING - 4 - `${props.score ?? ''}`.length
+  const lead = chillLabel !== null ? chillWidth(chillLabel) : 0
+  const spare = figuresWidth === 0 ? CHILL_GAP : props.limit !== null ? 1 : meters.length > 0 ? 6 - `${meters.at(-1)!.percent}%`.length : RATING - 4 - `${props.score ?? ''}`.length
   // As far in from the right end as his arm is from the left one.
-  const labelLeft = isApart ? edge.x + edge.columns - INSET - 2.9 * COLUMN - labelWidth + spare : isLeft ? home + WIDTH + GAP : home - labelWidth - GAP
+  const labelLeft = edge.x + edge.columns - INSET - 2.9 * COLUMN - labelWidth + spare
+  // Next to his figures at the far end; his flag stays over the box.
+  const flagReach = 14.2 * COLUMN + SIGN.length + 0.4 * props.scale
+  // Never from under the pointer.
+  if (!isHovered || shift === null) aside = !props.isAside ? 0 : Math.max(0, Math.min(labelLeft - GAP - WIDTH - home, props.hasSign ? edge.columns - INSET * 2 - flagReach : Infinity))
+  if (shift === null || surface.isMotionReduced) shift = aside
 
   // From where the figures start without a word before them, so a word that pushes them along takes no click from them.
   const figuresLeft = labelLeft + lead + (props.score === null ? 0 : RATING)
   figures = meters.length === 0 && props.limit === null ? null : { left: figuresLeft, right: labelLeft + lead + figuresWidth, top: edge.y - 1.5 }
-  chillZone = chill === null ? null : { left: lead > 0 ? labelLeft : labelLeft + figuresWidth, right: lead > 0 ? labelLeft + lead : labelLeft + labelWidth, top: edge.y - 1.5 }
+  chillZone = chill === null ? null : { left: labelLeft, right: labelLeft + lead, top: edge.y - 1.5 }
   const pointed = hover === 'usage' ? figures : hover === 'chill' ? chillZone : null
   const allLines = hover === 'usage' || chill === null ? [HINT] : chillHint(chill, props.isLong)
   // Short of height it keeps what is up and what to click.
@@ -317,13 +326,13 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
   // His flag reaches out ahead of him: it stays over the message box, and off text it does not cover already.
   const flagTop = edge.y - Math.max(3.2, 7 * ROW + 1.3)
   const flagArea: Area = { top: flagTop, bottom: flagTop + 1.3, width: SIGN.length + 0.4 * props.scale }
-  const flagAt = (offset: number) => isLeft ? home + offset + 14.2 * COLUMN : home - offset + 2.8 * COLUMN - flagArea.width
+  const flagAt = (offset: number) => home + offset + 14.2 * COLUMN
   const isFlagFree = !props.hasSign || !isClear(under, flagAt(0), flagArea)
   // Over his own text and out at its far side, so he never stops on top of it.
   const pastText = labelWidth === 0 ? 0 : WIDTH + GAP + labelWidth
   // With his text at the far end he turns round before it, unless that leaves him no room to speak of.
   const gap = labelLeft - home - WIDTH
-  const turnBack = isApart && labelWidth > 0 && gap >= LEAST * COLUMN ? gap : Math.max(40, pastText)
+  const turnBack = labelWidth > 0 && gap >= LEAST * COLUMN ? gap : Math.max(40, pastText)
   const strollEnd = Math.min(edge.columns - WIDTH - INSET * 2, turnBack, props.hasSign ? edge.columns - INSET * 2 - 14.2 * COLUMN - flagArea.width : Infinity)
   let clear = 0
   while (clear + 1 <= strollEnd && isClear(under, at(clear + 1), area) && (isFlagFree || isClear(under, flagAt(clear + 1), flagArea))) clear += 1
@@ -336,30 +345,25 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
   const roll = act === 'roll' ? rollAt(idled - REST, range, turns) : null
   const trick = act !== null && isTrick(act) ? trickFrame(act, idled - REST, sceneOf(props), props.color) : null
   const walk = trick !== null ? { offset: trick.x * COLUMN, isWalking: false } : roll !== null ? { offset: roll.offset, isWalking: false } : isOut ? walkAt(idled, range) : { offset: 0, isWalking: false }
-  const isWalking = (walk.isWalking && !isHovered) || away > 0
-  const left = home + (isLeft ? 1 : -1) * (surface.isMotionReduced ? 0 : away + walk.offset)
+  const isWalking = (walk.isWalking && !isHovered) || away > 0 || shift !== aside
+  const left = home + shift + (surface.isMotionReduced ? 0 : away + walk.offset)
   body = { left: left + 2.5 * COLUMN, right: left + 14.5 * COLUMN }
   // Under reduced motion he holds a still frame, one with every prop showing.
   const seconds = surface.isMotionReduced ? 0.6 : (Math.max(0, tick - poseTick) * TICK_MS) / 1000
   // Put down while he does something he was asked for.
   const hasSign = props.hasSign && trick === null && roll === null
-  const signWidth = SIGN.length
   const hand = handShift(pose, props.mood, seconds)
   const stick = 0.4 * props.scale
-  const stickLeft = left + ((isLeft ? 14.2 : 2.8) + hand.x) * COLUMN - (isLeft ? 0 : stick)
+  const stickLeft = left + (14.2 + hand.x) * COLUMN
   // The cloth hangs from the stick's far side.
-  const signLeft = isLeft ? stickLeft + stick : stickLeft - signWidth
+  const signLeft = stickLeft + stick
   const signTop = flagTop + hand.y * ROW
   const outfit = { hat: props.hat, hasGlasses: props.hasGlasses, color: props.color, isWalking }
 
   const drawn = ((): Rect[] => {
-    // Mirrored about his middle in the right-hand corner.
-    if (trick !== null && pose === 'idle') return isLeft ? trick.rects : trick.rects.map(r => ({ ...r, x: 17 - r.x - r.w }))
+    if (trick !== null && pose === 'idle') return trick.rects
     if (roll === null || pose !== 'idle') return clawdFrame(pose, props.mood, seconds, outfit)
-    // Out from the right-hand corner is to the left.
-    const direction = (isLeft ? roll.direction : -roll.direction) as 1 | -1
-    const angle = isLeft ? roll.turned : -roll.turned
-    if (roll.stage === 'ball') return [...(roll.amount > 0.08 && roll.amount < 0.9 ? dustFrame(roll.amount * TURN * turns, direction) : []), ...ballFrame(angle, 1, props.color)]
+    if (roll.stage === 'ball') return [...(roll.amount > 0.08 && roll.amount < 0.9 ? dustFrame(roll.amount * TURN * turns, roll.direction) : []), ...ballFrame(roll.turned, 1, props.color)]
     if (roll.stage === 'folding') return roll.amount < 0.5 ? pressed(clawdFrame('idle', props.mood, 0, outfit), roll.amount * 2) : ballFrame(0, 0.6 + 0.4 * roll.amount, props.color)
     return clawdFrame(roll.stage === 'dizzy' ? 'error' : 'idle', props.mood, roll.amount, outfit)
   })()
@@ -368,18 +372,16 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
 
   return (
     <Box width="100%" height="100%">
-      {isApart && say !== null ? (
-        <Box position="absolute" left={left + WIDTH + 0.5} top={edge.y - 1.3} width={RATING} height={1}><Text bold color="text">{say}</Text></Box>
+      {say !== null ? (
+        <Box position="absolute" left={aside > 0 ? left - say.length - 0.5 : left + WIDTH + 0.5} top={edge.y - 1.3} width={RATING} height={1}><Text bold color="text">{say}</Text></Box>
       ) : null}
       {/* All but invisible, so the gaps between his figures take a click too. */}
       {figures === null ? null : <Box position="absolute" left={figures.left} top={figures.top} width={figures.right - figures.left} height={1.4} backgroundColor={hover === 'usage' ? '#8a8a8a50' : '#00000003'} />}
       {chillZone === null ? null : <Box position="absolute" left={chillZone.left - 0.5} top={chillZone.top} width={chillZone.right - chillZone.left - CHILL_GAP + 1} height={1.4} backgroundColor={hover === 'chill' ? '#8a8a8a50' : '#00000004'} />}
       {labelWidth === 0 ? null : (
         <Box position="absolute" left={labelLeft} top={edge.y - 1.3} width={labelWidth} height={1} flexDirection="row">
-          {lead > 0 ? chillWord : null}
-          {say !== null && !isApart ? (
-            <Box width={RATING} height={1}><Text bold color="text">{say}</Text></Box>
-          ) : props.score === null ? null : (
+          {chillWord}
+          {props.score === null ? null : (
             <Box width={RATING} height={1} flexDirection="row">
               <Box width={3} height={1} justifyContent="center" backgroundColor={gradeColor(props.score)}>
                 <Text bold color="#ffffff">{gradeOf(props.score)}</Text>
@@ -397,7 +399,6 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
             </Box>
           ))}
           {props.limit === null ? null : <Box width={limitWidth} height={1}><Text bold color="#f0685f">{props.limit}</Text></Box>}
-          {lead > 0 ? null : chillWord}
         </Box>
       )}
       {/* An all but invisible pad, so the gaps between his legs and arms take a click too. */}
@@ -415,12 +416,12 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
       {hasSign ? (
         [...SIGN].flatMap((letter, i) => {
           const at = surface.isMotionReduced ? 0 : seconds
-          const top = signTop + (surface.isMotionReduced ? 0 : rippleAt(i, seconds, isLeft))
+          const top = signTop + (surface.isMotionReduced ? 0 : rippleAt(i, seconds))
           // A hair wider than its letter, so no gap shows between two columns of the flag.
           const width = i === SIGN.length - 1 ? 1 : 1.08
           return [
             <Box position="absolute" left={signLeft + i} top={top + 0.1} width={width} height={1.32} backgroundColor="#8d83a6" />,
-            <Box position="absolute" left={signLeft + i} top={top} width={width} height={1.3} justifyContent="center" alignItems="center" backgroundColor={clothAt(i, at, isLeft)}>
+            <Box position="absolute" left={signLeft + i} top={top} width={width} height={1.3} justifyContent="center" alignItems="center" backgroundColor={clothAt(i, at)}>
               {letter === ' ' ? null : <Text bold color="#1f1e1d">{letter}</Text>}
             </Box>,
           ]

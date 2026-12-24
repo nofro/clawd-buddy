@@ -176,6 +176,8 @@ async function loadSettings($: EngineInterface): Promise<void> {
   }
 }
 
+const isBusy = (tasks: readonly { status: string }[]) => tasks.some(task => task.status === 'running' || task.status === 'pending')
+
 async function setExtras($: EngineInterface, change: Partial<Extras>): Promise<void> {
   try {
     const now = await read($, extrasAtom)
@@ -338,8 +340,8 @@ export const register: Register = on => {
     const result = await next(e)
     await $.command.register({
       name: COMMAND,
-      description: 'Clawd: his size, side, hat, color and what he does',
-      argumentHint: '[help | hat | color | sign | stroll | tricks | play | alert | sound | usage | cold | warm | limits | actions | pad | glasses | quality | small | medium | large | left | right | stats]',
+      description: 'Clawd: his size, hat, color and what he does',
+      argumentHint: '[help | hat | color | sign | stroll | tricks | play | alert | sound | usage | cold | warm | limits | actions | pad | glasses | quality | small | medium | large]',
       immediate: true,
     })
     await loadSettings($)
@@ -365,19 +367,10 @@ export const register: Register = on => {
       const { chill, isLong } = await read($, extrasAtom)
       return { text: helpText(chill ?? null, isLong ?? false) }
     }
-    if (word === 'left' || word === 'right') {
-      await saveSettings($, { side: word })
-      return { text: `Clawd now stands on the ${word}.` }
-    }
     const size = SIZES.find(v => v === word)
     if (size !== undefined) {
       await saveSettings($, { size })
       return { text: `Clawd is now ${size}.` }
-    }
-    if (word === 'stats') {
-      const stats = value === 'right' ? 'right' : value === 'beside' || value === 'left' ? 'beside' : settings.stats === 'right' ? 'beside' : 'right'
-      await saveSettings($, { stats })
-      return { text: stats === 'right' ? 'His stats now stand at the right end of the message box. Type /clawd stats beside to put them back.' : 'His stats now stand beside him. Type /clawd stats right to move them.' }
     }
     if (word === 'hat') {
       const hat = HATS.find(v => v === (value === 'off' ? 'none' : value))
@@ -399,7 +392,7 @@ export const register: Register = on => {
       return { text: `Clawd is now ${color}.` }
     }
     const lines = Object.entries(SWITCHES).map(([name, { key, label }]) => `/clawd ${name}: ${label} (${settings[key] ? 'on' : 'off'})`)
-    return { text: ['Click Clawd to compact the chat, or his usage figures and press Enter for the full usage card.', '/clawd help: what "Cold" means and what to do', ...lines, `/clawd hat <${HATS.join(' | ')}> (${settings.hat})`, `/clawd color <${TINTS.join(' | ')}> (${settings.color})`, `/clawd play <${ACTS.join(' | ')}>`, '/clawd small, medium or large', '/clawd left or right', `/clawd stats right or beside (${settings.stats})`].join('\n') }
+    return { text: ['Click Clawd to compact the chat, or his usage figures and press Enter for the full usage card.', '/clawd help: what "Cold" means and what to do', ...lines, `/clawd hat <${HATS.join(' | ')}> (${settings.hat})`, `/clawd color <${TINTS.join(' | ')}> (${settings.color})`, `/clawd play <${ACTS.join(' | ')}>`, '/clawd small, medium or large'].join('\n') }
   })
 
   on('turn.start', async ($, e, next) => {
@@ -478,6 +471,17 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // While background work runs on, the app writes a line about it under his blank row, right where he stands.
+  on('classic.Stop', async ($, e, next) => {
+    if (e.background_tasks !== undefined) await setExtras($, { isBusy: isBusy(e.background_tasks) })
+    return next(e)
+  })
+
+  on('classic.SubagentStop', async ($, e, next) => {
+    if (e.background_tasks !== undefined) await setExtras($, { isBusy: isBusy(e.background_tasks.filter(task => task.id !== e.agent_id)) })
+    return next(e)
+  })
+
   on('turn.complete', async ($, e, next) => {
     try {
       return await next(e)
@@ -536,8 +540,6 @@ export const register: Register = on => {
       pose: settings.actions ? pose : PLAIN[pose] ?? pose,
       mood,
       score: settings.showQuality ? health.score : null,
-      side: settings.side,
-      stats: settings.stats,
       scale,
       hasSign: settings.sign && isWorried && (pose === 'idle' || pose === 'cold'),
       limit: settings.limits && !settings.usage ? limit : null,
@@ -551,6 +553,7 @@ export const register: Register = on => {
       hasGlasses: settings.glasses,
       color: settings.color,
       alert: settings.alert ? extras.alert : null,
+      isAside: (extras.isBusy ?? false) && !stored?.working,
     }
     const { Box, Client } = $.ui.resolve(e)
     // A cell of no width, so nothing gives up room; from it a strip floats back over the box's top edge.

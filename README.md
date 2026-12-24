@@ -16,6 +16,7 @@ This is a fan-made mod. It is not made or endorsed by Anthropic.
 - **Shows your usage:** how much of your 5-hour and weekly limits is used, when Claude reports it. Click the figures and press Enter to see the full usage card.
 - **Asks for a clean-up:** holds up a "Compact me?" sign when the rating drops to a C.
 - **Feels the cold:** turns blue, shivers and says "❄ Cold" when Claude's cache of the chat has expired, so the next message uses more of your limit than usual. In a long chat, "❄ Cold in 5m" counts down the last five minutes. Click it to keep the chat warm for another hour; that uses a little of your limit. Point at it, or type `/clawd help`, to see what to do. `/clawd warm` has him do it by himself.
+- **Makes room:** stands beside your stats while background work runs, so the app's line about it stays readable.
 - **Goes for a stroll:** walks along the message box and back when Claude is idle, or curls up and rolls.
 - **Keeps himself busy:** juggles, sips coffee, dances, plays with a yo-yo, blows bubbles, stretches, skateboards, chases a butterfly, fishes, throws a paper plane or flies a jetpack.
 
@@ -51,10 +52,8 @@ Type `/clawd` to see every option and what is on. The on/off ones switch each ti
 | --- | --- |
 | `/clawd help` | What "Cold" means, and what to do in this chat right now |
 | `/clawd small`, `medium`, `large` | His size |
-| `/clawd left`, `right` | Which side he stands on |
-| `/clawd stats right`, `beside` | Puts the rating and usage at the right end of the message box, or back beside him |
 | `/clawd color <name>` | `orange`, `blue`, `purple`, `neon`, `green`, `pink`, `gold`, `gray` |
-| `/clawd hat <name>` | `auto` (follows the holidays), `none`, `santa`, `pumpkin`, `party`, `wizard` |
+| `/clawd hat <name>` | `none`, `auto` (follows the holidays), `santa`, `pumpkin`, `party`, `wizard` |
 | `/clawd glasses` | Sunglasses |
 | `/clawd quality` | The context rating |
 | `/clawd usage` | The 5-hour and weekly usage |
@@ -67,7 +66,7 @@ Type `/clawd` to see every option and what is on. The on/off ones switch each ti
 | `/clawd play <name>` | Does one right away: `walk`, `roll`, `juggle`, `coffee`, `dance`, `yoyo`, `bubbles`, `stretch`, `skateboard`, `butterfly`, `fishing`, `plane`, `jetpack` |
 | `/clawd actions` | The hard hat, globe and party popper |
 | `/clawd alert` | A wave when a task of a minute or more ends while you are away |
-| `/clawd sound` | A soft chime when such a task ends (off at first) |
+| `/clawd sound` | A soft chime when such a task ends |
 | `/clawd pad` | The blank space he keeps under the last message |
 
 ## Hats and colors

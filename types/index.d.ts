@@ -21,15 +21,11 @@ export type StoredPose = {
   lastActivity: number
   until: Readonly<Record<'wake' | 'done' | 'stop' | 'error' | 'party', number>>
 }
-export type Side = 'left' | 'right'
 export type Size = 'small' | 'medium' | 'large'
 export type Hat = 'none' | 'santa' | 'pumpkin' | 'party' | 'wizard'
 export type Tint = 'orange' | 'blue' | 'purple' | 'neon' | 'green' | 'pink' | 'gold' | 'gray'
 export type Settings = {
   showQuality: boolean
-  side: Side
-  /** Where the rating and usage stand: beside him, or at the right end of the message box. */
-  stats: 'beside' | 'right'
   size: Size
   /** The "Compact me?" sign. */
   sign: boolean
@@ -65,7 +61,7 @@ export type Play = { act: Act; at: number }
 export type Usage = { label: string; percent: number }
 export type Health = { usage: readonly Usage[];  score: number | null; /** The nearest usage limit once it is close, such as "5h 92%". */ limit: string | null }
 /** What the calendar puts on his head, the unseen finished task the blank row now in use, and the act last asked for. */
-export type Extras = { holiday: Hat; alert: number | null; padId: string | null; play?: Play | null; /** Minutes until the cache goes cold, once that is near and the chat long; 0 when it is cold. */ chill?: number | null; /** Whether the chat is long enough for that to matter. */ isLong?: boolean }
+export type Extras = { holiday: Hat; alert: number | null; padId: string | null; play?: Play | null; /** Minutes until the cache goes cold, once that is near and the chat long; 0 when it is cold. */ chill?: number | null; /** Whether the chat is long enough for that to matter. */ isLong?: boolean; /** Whether background work was still running when Claude last stopped. */ isBusy?: boolean }
 
 declare module 'claude-code' {
   interface PluginState {

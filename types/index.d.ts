@@ -37,11 +37,11 @@ export type Settings = {
   sound: boolean
   /** The warning at 90%, for when the usage itself is hidden. */
   limits: boolean
-  /** How much of each usage limit is gone, beside the rating. */
+  /** How much of each usage limit is gone, beside the rating, and when it resets. */
   usage: boolean
   /** Hard hat, globe and party popper. */
   actions: boolean
-  /** The minutes left before Claude's cache of a long chat goes cold, and the word once it is. */
+  /** The minutes Claude's cache of a long chat stays warm, and the word once it is cold. */
   chill: boolean
   /** Keeps a long chat's cache warm by himself, within limits; off unless asked for, as it spends usage. */
   warm: boolean
@@ -58,10 +58,10 @@ export type Act =
   | 'skateboard' | 'butterfly' | 'fishing' | 'plane' | 'jetpack'
 /** An act asked for by name, and when. */
 export type Play = { act: Act; at: number }
-export type Usage = { label: string; percent: number }
+export type Usage = { label: string; percent: number; /** When it starts afresh, in milliseconds. */ resetsAt?: number }
 export type Health = { usage: readonly Usage[];  score: number | null; /** The nearest usage limit once it is close, such as "5h 92%". */ limit: string | null }
 /** What the calendar puts on his head, the unseen finished task the blank row now in use, and the act last asked for. */
-export type Extras = { holiday: Hat; alert: number | null; padId: string | null; play?: Play | null; /** Minutes until the cache goes cold, once that is near and the chat long; 0 when it is cold. */ chill?: number | null; /** Whether the chat is long enough for that to matter. */ isLong?: boolean; /** Whether background work was still running when Claude last stopped. */ isBusy?: boolean }
+export type Extras = { holiday: Hat; alert: number | null; padId: string | null; play?: Play | null; /** Minutes until the cache goes cold, in a long chat; 0 when it is cold. */ chill?: number | null; /** Whether that is near. */ isSoon?: boolean; /** The clock, to the minute, so what counts down is drawn anew each minute. */ minute?: number; /** Whether the chat is long enough for that to matter. */ isLong?: boolean; /** Whether background work was still running when Claude last stopped. */ isBusy?: boolean }
 
 declare module 'claude-code' {
   interface PluginState {

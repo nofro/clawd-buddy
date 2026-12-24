@@ -5,7 +5,7 @@ import type { EngineInterface, Register, SessionUsage } from 'claude-code'
 
 import { DEBOUNCE_MS, initialPose, reducePose, type PoseEvent, type PoseState } from './pose.ts'
 import { scoreOf } from './quality.ts'
-import { cacheFrom, chillOf, DEFAULTS, HATS, SIZES, SWITCHES, TINTS, hasPassedTests, helpText, holidayHat, limitLabel, LONG_CHAT, settingsFrom, stillValid, usageOf, type Cache } from './options.ts'
+import { cacheFrom, chillOf, DEFAULTS, HATS, SIZES, SWITCHES, TINTS, hasPassedTests, helpText, holidayHat, isSoonCold, limitLabel, LONG_CHAT, metersOf, settingsFrom, stillValid, usageOf, type Cache } from './options.ts'
 import type { BuddyProps, Extras, Health, Mood, Pose, Settings, Size } from './shapes.ts'
 
 const COMMAND = 'clawd'
@@ -135,6 +135,9 @@ async function setUsage($: EngineInterface, usage: Pick<SessionUsage, 'context' 
   } catch {
     // Nothing kept: he shows what there is.
   }
+  // One that has reset since the last reply says nothing any more.
+  const now = await $.clock.now()
+  rateLimits = rateLimits.filter(l => !(Date.parse(l.resetsAt ?? '') <= now))
   await setHealth($, healthOf({ ...usage, rateLimits }))
 }
 
@@ -150,7 +153,7 @@ async function countDown($: EngineInterface): Promise<void> {
     // Run out: he starts to shiver now, not at the next look.
     if (!live?.working && !live?.cold && cached?.cache?.expiresAt !== undefined && cached.cache.isWarm && cached.cache.expiresAt <= now) await measure($)
     const chill = live?.working || cached === null ? null : live?.cold ? 0 : chillOf(cached.cache, cached.tokens, now)
-    await setExtras($, { chill, isLong: (cached?.tokens ?? 0) >= LONG_CHAT })
+    await setExtras($, { minute: Math.floor(now / 60_000) * 60_000, chill, isSoon: isSoonCold(chill, cached?.cache?.ttl), isLong: (cached?.tokens ?? 0) >= LONG_CHAT })
     if (chill !== null && chill > 0 && chill <= AUTO_AT && autoLeft > 0 && !isWarming && await mayWarm($, now)) await keepWarm($, true)
   } catch {
     // The next second tries again.
@@ -364,8 +367,8 @@ export const register: Register = on => {
       return { text: `${flip.label}: ${isOn ? 'on' : 'off'}. Type /clawd ${word} to switch it back.` }
     }
     if (word === 'help') {
-      const { chill, isLong } = await read($, extrasAtom)
-      return { text: helpText(chill ?? null, isLong ?? false) }
+      const { chill, isLong, isSoon } = await read($, extrasAtom)
+      return { text: helpText(chill ?? null, isLong ?? false, isSoon ?? true) }
     }
     const size = SIZES.find(v => v === word)
     if (size !== undefined) {
@@ -543,8 +546,9 @@ export const register: Register = on => {
       scale,
       hasSign: settings.sign && isWorried && (pose === 'idle' || pose === 'cold'),
       limit: settings.limits && !settings.usage ? limit : null,
-      usage: settings.usage ? health.usage ?? [] : [],
+      usage: settings.usage ? metersOf(health.usage ?? [], extras.minute) : [],
       chill: settings.chill ? extras.chill ?? null : null,
+      isSoon: extras.isSoon ?? true,
       isLong: extras.isLong ?? false,
       canStroll: settings.stroll,
       hasTricks: settings.tricks,

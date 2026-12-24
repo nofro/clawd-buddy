@@ -5,6 +5,9 @@ export type { Act, Extras, Hat, Health, Play, Pose, Settings, Size, Tint, Usage 
 /** How healthy the session looks: Clawd's eyes and sweat drop. */
 export type Mood = 'calm' | 'worried' | 'panic'
 
+/** A usage limit as drawn: how long until it resets, such as "2h 14m", and that in full for the note over it. */
+export type Meter = Usage & { left?: string; note?: string }
+
 /** What the hooks hand the drawing. */
 export type BuddyProps = {
   pose: Pose
@@ -15,9 +18,11 @@ export type BuddyProps = {
   scale: number
   hasSign: boolean
   limit: string | null
-  usage: readonly Usage[]
+  usage: readonly Meter[]
   /** Minutes until the cache goes cold, 0 when it is, or null to say nothing. */
   chill: number | null
+  /** Whether that is near, so he warns of the cold and no longer speaks of warm. */
+  isSoon: boolean
   /** Whether the chat is long enough for a cold cache to matter. */
   isLong: boolean
   canStroll: boolean

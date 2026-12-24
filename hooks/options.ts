@@ -1,5 +1,5 @@
 // What /clawd can change, and the plain rules behind the calendar hats, usage label and test spotting.
-import type { Hat, Settings, Size, Tint, Usage } from './shapes.ts'
+import type { Meter, Hat, Settings, Size, Tint, Usage } from './shapes.ts'
 
 export const DEFAULTS: Settings = {
   showQuality: true, size: 'medium', sign: true, stroll: true, tricks: true, alert: true, sound: true,
@@ -20,7 +20,7 @@ export const SWITCHES: Record<string, { key: Switch; label: string }> = {
   sound: { key: 'sound', label: 'Chime when a long task ends' },
   usage: { key: 'usage', label: '5-hour and weekly usage' },
   limits: { key: 'limits', label: 'Usage limit warning at 90%' },
-  cold: { key: 'chill', label: 'Countdown before a long chat goes cold, and "Cold" once it is' },
+  cold: { key: 'chill', label: 'How long a long chat stays warm, and "Cold" once it is not' },
   warm: { key: 'warm', label: 'Keeping a long chat warm by himself, for up to 2 more hours' },
   actions: { key: 'actions', label: 'Hard hat, globe and party popper' },
   pad: { key: 'pad', label: 'Room under the last message' },
@@ -48,6 +48,7 @@ export function holidayHat(now: number): Hat {
   return 'none'
 }
 
+const MINUTE_MS = 60_000
 const LIMIT_NAMES: Record<string, string> = { five_hour: '5h', seven_day: 'week', spend_limit: 'spend' }
 /** The fullest usage limit at or past `near` percent, as he shows it. */
 export function limitLabel(limits: readonly { kind: string; percentUsed: number }[], near: number): string | null {
@@ -57,22 +58,41 @@ export function limitLabel(limits: readonly { kind: string; percentUsed: number 
 }
 
 /** Every limit he can show, in a fixed order: the 5-hour one, the week, then a spend limit. */
-export function usageOf(limits: readonly { kind: string; percentUsed: number }[]): Usage[] {
+export function usageOf(limits: readonly { kind: string; percentUsed: number; resetsAt?: string }[]): Usage[] {
   return Object.entries(LIMIT_NAMES).flatMap(([kind, label]) => {
     const found = limits.find(l => l.kind === kind)
-    return found === undefined ? [] : [{ label, percent: Math.floor(found.percentUsed) }]
+    if (found === undefined) return []
+    const resetsAt = Date.parse(found.resetsAt ?? '')
+    return [{ label, percent: Math.floor(found.percentUsed), ...(Number.isFinite(resetsAt) ? { resetsAt } : {}) }]
+  })
+}
+
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+/** Each limit with the time until it resets, as of `now`; without it where that is unknown or past. */
+export function metersOf(usage: readonly Usage[], now: number | undefined): Meter[] {
+  return usage.map(u => {
+    if (u.resetsAt === undefined || now === undefined) return u
+    const minutes = Math.round((u.resetsAt - now) / MINUTE_MS)
+    if (minutes < 1) return u
+    const hours = Math.floor(minutes / 60)
+    const left = hours >= 24 ? `${Math.floor(hours / 24)}d ${hours % 24}h` : hours > 0 ? `${hours}h ${minutes % 60}m` : `${minutes}m`
+    const date = new Date(Math.round(u.resetsAt / MINUTE_MS) * MINUTE_MS)
+    const time = `${date.getHours() % 12 || 12}:${String(date.getMinutes()).padStart(2, '0')} ${date.getHours() < 12 ? 'AM' : 'PM'}`
+    const name = u.label === '5h' ? u.label : u.label[0]!.toUpperCase() + u.label.slice(1)
+    return { ...u, left, note: `${name} resets in ${left}, ${hours >= 24 ? `${DAYS[date.getDay()]} ` : 'at '}${time}` }
   })
 }
 
 /** A chat this long costs enough to read afresh to be worth a warning. */
 export const LONG_CHAT = 50_000
-const MINUTE_MS = 60_000
-/** Whole minutes until the cache goes cold, once that is near; a cache that lives only five minutes is near its end at two. */
+/** Whole minutes until the cache of a long chat goes cold, or null when there is nothing to count. */
 export function chillOf(cache: { expiresAt?: number | undefined; ttl: '5m' | '1h' } | undefined, tokens: number, now: number): number | null {
   if (cache?.expiresAt === undefined || tokens < LONG_CHAT) return null
   const minutes = Math.ceil((cache.expiresAt - now) / MINUTE_MS)
-  return minutes >= 1 && minutes <= (cache.ttl === '5m' ? 2 : 5) ? minutes : null
+  return minutes >= 1 ? minutes : null
 }
+/** Whether that is near: the last five minutes, or the last two of a cache that lives only five. */
+export const isSoonCold = (chill: number | null, ttl: '5m' | '1h' | undefined): boolean => chill !== null && chill <= (ttl === '5m' ? 2 : 5)
 
 export type Cache = { isWarm: boolean; expiresAt?: number | undefined; ttl: '5m' | '1h' }
 /** The cache as the newest reply in the end of a transcript left it, and how much Claude read for that reply. */
@@ -101,11 +121,13 @@ export function cacheFrom(transcript: string, now: number): { cache: Cache; toke
 
 const COLD_WORDS = 'Claude keeps a copy of your chat ready for about an hour after each reply. While it is there, the chat is warm and messages are cheap. Once it is gone, the chat is cold: your next message uses more of your limit, once, and then it is warm again. Nothing in the chat is lost.'
 /** The cold cache in plain words, starting with what to do in this chat now. */
-export function helpText(chill: number | null, isLong: boolean): string {
+export function helpText(chill: number | null, isLong: boolean, isSoon = true): string {
   const now = chill === 0
     ? isLong
       ? 'This chat is COLD. If you will send 1 or 2 messages, send them as normal. If you will send a lot more, click Clawd first to compact the chat. For a new topic, start a new chat.'
       : 'This chat is COLD, but short. Nothing to do: send messages as normal.'
+    : chill !== null && !isSoon
+      ? `This chat is WARM for ${chill} more min. Nothing to do: send messages as normal. If you will be away for longer than that, click the countdown before it runs out.`
     : chill !== null
       ? `This chat goes cold in ${chill} min. If you are coming back to it, click the countdown to add time. If you are finished with it, do nothing.`
       : 'This chat is fine. Nothing to do.'

@@ -3,7 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { findEdge, isClear, rippleAt, rollAt, rollTime, walkAt } from '../hooks/clawd.tsx'
 import { clawdFrame } from '../hooks/frame.ts'
 import { ACTS, BIG, CORNER, nextAct, trickFrame, trickTime } from '../hooks/idle.ts'
-import { cacheFrom, chillOf, helpText, hasPassedTests, holidayHat, limitLabel, stillValid } from '../hooks/options.ts'
+import { cacheFrom, chillOf, helpText, hasPassedTests, holidayHat, isSoonCold, limitLabel, metersOf, stillValid } from '../hooks/options.ts'
 import { gradeOf, scoreOf } from '../hooks/quality.ts'
 
 const SPOT = {
@@ -146,7 +146,7 @@ for (const [name, settings] of [
 
 const reply = (at: number, more = {}) => JSON.stringify({ type: 'assistant', timestamp: new Date(at).toISOString(), message: { usage: { input_tokens: 2, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 500, cache_creation: { ephemeral_1h_input_tokens: 500, ephemeral_5m_input_tokens: 0 } } }, ...more })
 
-for (const [name, age, pose, chill] of [['cold', 90, 'cold', 0], ['still warm', 10, 'idle', null], ['nearly cold', 57, 'idle', 3]] as const) {
+for (const [name, age, pose, chill] of [['cold', 90, 'cold', 0], ['still warm', 10, 'idle', 50], ['nearly cold', 57, 'idle', 3]] as const) {
   test(`a reopened chat whose cache is ${name} shows it before Claude's first reply`, async ($, on) => {
     const file = `cut off"}\n${reply(100_000_000 - age * 60_000)}\n{"type":"cost-state"}\n`
     const { clock } = world(on, 110_000, {}, undefined, { now: 100_000_000, transcript: file })
@@ -228,7 +228,7 @@ test('every pose draws within bounds at every moment', async () => {
 const say = ($: any, args: string) => $.command.run({ command: 'clawd', args } as any)
 const endTurn = ($: any) => $.turn.complete({ turnId: 't', reason: 'answer', answer: 'ok', durationMs: 1000 })
 
-test('in the last five minutes he counts down to a cold cache, then shivers', async ($, on) => {
+test('he counts down how long the chat is warm, warns in the last five minutes, then shivers', async ($, on) => {
   const MINUTE = 60_000
   const expiresAt = 1_000_000 + 10 * MINUTE
   let now = 1_000_000
@@ -236,7 +236,13 @@ test('in the last five minutes he counts down to a cold cache, then shivers', as
   const pass = async (ms: number) => { now += ms; await clock.advance(ms) }
   await start($)
   await pass(4 * MINUTE)
-  expect((await handed($)).chill).toBe(null)
+  expect(await handed($)).toMatchObject({ chill: 6, isSoon: false })
+  const warm = await laidOut($)
+  expect(await warm.find({ type: 'Text', text: /^☀ Warm 6m$/, in: 'clawd' })).toBeDefined()
+  await warm.pointer({ type: 'move', ...(await chillAt(warm)) })
+  expect(await warm.find({ type: 'Text', text: /^Warm :: messages cost less for 6 more min$/, in: 'clawd' })).toBeDefined()
+  await warm.unmount()
+  expect((await say($, 'help')).text).toContain('This chat is WARM for 6 more min')
   await pass(MINUTE + 1000)
   expect((await handed($)).chill).toBe(5)
   await say($, 'cold off')
@@ -261,7 +267,7 @@ const chillAt = async (ui: any) => {
   return { x: Math.floor(pad.left + 2), y: 4 }
 }
 for (const [name, answer, chill, toast] of [
-  ['keeps the chat warm for an hour', { isAnswered: true, text: 'OK', usage: { input_tokens: 10, output_tokens: 1, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 0 } }, null, 'another hour'],
+  ['keeps the chat warm for an hour', { isAnswered: true, text: 'OK', usage: { input_tokens: 10, output_tokens: 1, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 0 } }, 60, 'another hour'],
   ['says so when the cache was not there', { isAnswered: true, text: 'OK', usage: { input_tokens: 90_000, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }, 3, 'did not keep'],
   ['says so in a chat with no reply yet', { isAnswered: false, reason: 'nothing-to-fork' }, 3, 'only after a reply'],
 ] as const) {
@@ -283,7 +289,7 @@ for (const [name, answer, chill, toast] of [
     expect(toasts.at(-1)).toContain(toast)
     await ui.unmount()
     expect((await handed($)).chill).toBe(chill)
-    if (chill === null) {
+    if (chill === 60) {
       await clock.advance(50 * 60_000)
       expect((await handed($)).pose === 'cold').toBe(false)
       await clock.advance(11 * 60_000)
@@ -343,7 +349,7 @@ test('the word on the cache stands before his stats', async ($, on) => {
   const figures = boxes.find((b: any) => b.height === 1.4 && b.backgroundColor === '#00000003')
   expect(cold.left < figures.left).toBe(true)
   // Clear of the grade, which starts a rating's width before the figures.
-  expect(figures.left - 8 - (cold.left + cold.width) >= 1).toBe(true)
+  expect(figures.left - 8.5 - (cold.left + cold.width) >= 1).toBe(true)
   // The figures, now last, still take the click.
   box.text = ''
   await ui.pointer({ type: 'down', x: Math.floor(figures.left + figures.width - 2), y: 4, button: 'left' })
@@ -401,13 +407,13 @@ test('once cold, a click on the word spends nothing', async ($, on) => {
   await ui.unmount()
 })
 
-test('no countdown for a short chat, a cache long gone or one just warmed', () => {
+test('no countdown for a short chat or a cache long gone, and a warning only near the end', () => {
   const cache = (minutes: number, ttl: '5m' | '1h' = '1h') => ({ expiresAt: minutes * 60_000, ttl })
   expect(chillOf(cache(3), 110_000, 0)).toBe(3)
   expect(chillOf(cache(3), 20_000, 0)).toBe(null)
   expect(chillOf(cache(0), 110_000, 0)).toBe(null)
-  expect(chillOf(cache(6), 110_000, 0)).toBe(null)
-  expect(chillOf(cache(4, '5m'), 110_000, 0)).toBe(null)
+  expect(chillOf(cache(60), 110_000, 0)).toBe(60)
+  expect([isSoonCold(6, '1h'), isSoonCold(5, '1h'), isSoonCold(3, '5m'), isSoonCold(2, '5m'), isSoonCold(null, '1h')]).toEqual([false, true, false, true, false])
   expect(chillOf(cache(2, '5m'), 110_000, 0)).toBe(2)
   expect(chillOf(undefined, 110_000, 0)).toBe(null)
 })
@@ -521,8 +527,8 @@ test('his stats line up with the right end of the box, out of his way', async ($
     return { him: Math.max(...boxes.filter((b: any) => b.backgroundColor === '#d97757').map((b: any) => b.left + b.width)), label: boxes.find((b: any) => b.position === 'absolute' && b.flexDirection === 'row') }
   }
   const home = await look()
-  // The box ends at 110 and his arm starts 3.32 in from its left; "64%" is followed by three empty cells of its own.
-  expect(Math.abs(home.label.left + home.label.width - 3 - (110 - 3.32)) < 0.01, `${home.label.left} + ${home.label.width}`).toBe(true)
+  // The box ends at 110 and his arm starts 3.32 in from its left; "64%" is followed by two and a half empty cells of its own.
+  expect(Math.abs(home.label.left + home.label.width - 2.5 - (110 - 3.32)) < 0.01, `${home.label.left} + ${home.label.width}`).toBe(true)
   let far = home.him
   for (let i = 0; i < 560; i++) {
     await ui.advance(80)
@@ -687,7 +693,7 @@ test('after a restart he shows the last usage seen until Claude reports it again
     { kind: 'five_hour', percentUsed: 19, resetsAt: new Date(1_000_000 + hour).toISOString() }, { kind: 'seven_day', percentUsed: 63 },
   ] } })
   await start($)
-  expect((await handed($)).usage).toEqual([{ label: '5h', percent: 19 }, { label: 'week', percent: 63 }])
+  expect((await handed($)).usage).toMatchObject([{ label: '5h', percent: 19 }, { label: 'week', percent: 63 }])
 })
 
 test('usage seen now is kept, and a limit that has reset since is not shown', async ($, on) => {
@@ -704,6 +710,47 @@ test('usage seen now is kept, and a limit that has reset since is not shown', as
   expect(stillValid(kept, 2_500_000)).toHaveLength(0)
   expect(stillValid('junk', 0)).toEqual([])
 })
+
+test('the time until a limit resets, short and in full', () => {
+  const now = new Date(2026, 11, 24, 14, 16).getTime()
+  const at = (...when: [number, number, number, number?]) => new Date(2026, 11, ...when).getTime()
+  const shown = (label: string, resetsAt: number) => metersOf([{ label, percent: 1, resetsAt }], now)[0]!
+  expect(shown('5h', at(24, 16, 30))).toMatchObject({ left: '2h 14m', note: '5h resets in 2h 14m, at 4:30 PM' })
+  expect(shown('5h', at(24, 14, 59, 59)).note).toBe('5h resets in 44m, at 3:00 PM')
+  expect(shown('5h', at(25, 0, 5)).note).toBe('5h resets in 9h 49m, at 12:05 AM')
+  expect(shown('week', at(26, 18, 0)).note).toBe('Week resets in 2d 3h, Sat 6:00 PM')
+  expect(shown('5h', now)).not.toHaveProperty('left')
+  expect(metersOf([{ label: '5h', percent: 1 }], now)).toEqual([{ label: '5h', percent: 1 }])
+})
+
+for (const [columns, isShown] of [[98, true], [60, false]] as const) {
+  test(`his row ${isShown ? 'shows' : 'drops'} the time until the 5h reset in a box ${columns} wide, and the note has both`, async ($, on) => {
+    const now = 1666 * 60_000
+    const iso = (minutes: number) => new Date(now + minutes * 60_000).toISOString()
+    const limits = [{ kind: 'five_hour', percentUsed: 33, resetsAt: iso(134) }, { kind: 'seven_day', percentUsed: 76, resetsAt: iso(3060) }]
+    const { clock } = world(on, 110_000, {}, () => ({ value: { startedAt: 0, context: { tokens: 110_000, window: 1_000_000 }, rateLimits: limits } }) as any, { now })
+    await start($)
+    await clock.advance(1000)
+    const ui = await $.ui.mount(SPOT)
+    await ui.resize({ columns: 114, rows: 8, in: 'clawd' })
+    await ui.setBeneath([{ kind: 'interface', x: 12, y: 7, columns, rows: 1 }], { in: 'clawd' })
+    const text = (pattern: RegExp) => ui.find({ type: 'Text', text: pattern, in: 'clawd' })
+    expect((await text(/^2h\u00a014m$/)) !== undefined).toBe(isShown)
+    expect(await text(/^33%$/)).toBeDefined()
+    // Room to spare, or the app wraps it.
+    if (isShown) expect((await ui.findAll({ type: 'Box', in: 'clawd' })).some((b: any) => b.props.width === '2h 14m'.length + 2.5 && b.props.height === 1)).toBe(true)
+    await ui.pointer({ type: 'move', x: (await figureAt(ui)).x, y: 6 })
+    expect(await text(/^5h resets in 2h 14m, at /)).toBeDefined()
+    expect(await text(/^Week resets in 2d 3h, /)).toBeDefined()
+    expect(await text(/^Click, then Enter/)).toBeDefined()
+    await ui.unmount()
+    // The minutes go by without a word from Claude, and once reset the old figure is gone.
+    await clock.advance(60_000)
+    expect((await handed($)).usage[0].left).toBe('2h 13m')
+    await clock.advance(134 * 60_000)
+    expect((await handed($)).usage.map((u: any) => u.label)).toEqual(['week'])
+  })
+}
 
 test('on Windows the chime is played by Windows', async ($, on) => {
   const ran: string[][] = []

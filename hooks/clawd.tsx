@@ -7,7 +7,7 @@ import { BIG, CORNER, FARTHEST, isTrick, LEAST, nextAct, trickFrame, trickTime }
 import type { Act } from './shapes.ts'
 import { ballFrame, clawdFrame, colorOf, dustFrame, handShift, pressed, topOf } from './frame.ts'
 import { gradeColor, gradeOf } from './quality.ts'
-import type { BuddyProps, Usage } from './shapes.ts'
+import type { BuddyProps, Meter } from './shapes.ts'
 
 /** What the pointer is on: his usage figures, the word on the cache, or him and everything else. */
 type Target = 'clawd' | 'usage' | 'chill'
@@ -20,26 +20,31 @@ const UNIT_ROW = 0.25
 const FEET = 11
 /** How far in from the box's rounded corner he stands. */
 const INSET = 1
-/** How long the rating is, in columns: badge, gap, number. */
-const RATING = 8
+/** Cells between two of his figures; within one there is a single cell. */
+const APART = 2.5
+/** How long the rating is, in columns: badge, gap, number of two digits, and the gap after it. */
+const RATING = 6 + APART
 /** Cells between him and his text: half a one, and the width of the grade's box, for his anvil. */
 const GAP = 3.5
 /** What a click on his figures does, shown over them while the pointer is there. */
 const HINT = 'Click, then Enter: /usage'
 /** What the word on the cache means for the person and what to do about it, a line each. */
-function chillHint(chill: number, isLong: boolean): string[] {
+function chillHint(chill: number, isLong: boolean, isSoon: boolean): string[] {
+  if (!isSoon) return [`Warm :: messages cost less for ${chill} more min`, 'Staying here :: nothing to do', 'Away for longer than that :: click here to add time']
   if (chill > 0) return ['Cold soon :: your next message will cost more', 'Finished with this chat :: do nothing', 'Coming back to it :: click here to add time']
   if (!isLong) return ['Cold :: this chat is short', 'Nothing to do :: send messages as normal']
   return ['Cold :: your next message costs more', 'Sending 1 or 2 messages :: send as normal', 'Sending a lot more :: click Clawd first']
 }
 const HINT_ROW = 1.05
-/** The countdown to a cold cache, such as "❄ Cold in 5m", or "❄ 5m" where there is little room, or "❄ Cold": the snowflake takes two cells, and two stay free after the word. */
-const CHILL_GAP = 2
-const chillText = (chill: number, isFull: boolean) => (chill === 0 ? '❄ Cold' : isFull ? `❄ Cold in ${chill}m` : `❄ ${chill}m`)
-const chillWidth = (text: string) => text.length + 1 + CHILL_GAP
-/** A usage meter: name, bar, percent and the gap before the next. */
+/** The word on the cache: "☀ Warm 52m", near the end "❄ Cold in 5m", then "❄ Cold"; "☀ 52m" or "❄ 5m" where there is little room. The snowflake takes two cells and the sun one and a half. */
+const CHILL_GAP = APART
+const chillText = (chill: number, isSoon: boolean, isFull: boolean) => (!isSoon ? `☀ ${isFull ? 'Warm ' : ''}${chill}m` : chill === 0 ? '❄ Cold' : isFull ? `❄ Cold in ${chill}m` : `❄ ${chill}m`)
+const chillWidth = (text: string) => text.length + (text.startsWith('☀') ? 0.5 : 1) + CHILL_GAP
+/** A usage meter: name, bar, percent, for the 5-hour one the time until it resets, and the gap before the next. */
 const BAR = 4
-const meterWidth = (u: Usage, hasBar: boolean) => u.label.length + 1 + (hasBar ? BAR + 1 : 0) + 4 + 2
+const leftOf = (u: Meter, hasTime: boolean) => (hasTime && u.label === '5h' ? u.left ?? null : null)
+const percentWidth = (u: Meter, hasTime: boolean) => (leftOf(u, hasTime) === null ? 4 : `${u.percent}%`.length + 1)
+const meterWidth = (u: Meter, hasBar: boolean, hasTime: boolean) => u.label.length + 1 + (hasBar ? BAR + 1 : 0) + percentWidth(u, hasTime) + (leftOf(u, hasTime) === null ? APART - 1 : leftOf(u, hasTime)!.length + APART)
 const meterColor = (percent: number) => (percent >= 90 ? '#f0685f' : percent >= 75 ? '#e0a030' : '#2f9e55')
 /** Poses calm enough for half the frames. */
 const CALM = new Set(['idle', 'sleep', 'read', 'think', 'web'])
@@ -289,21 +294,23 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
 
   // Over his figures the hint says what a click does, and they stay put under the pointer.
   const say = hover === 'usage' || hover === 'chill' ? null : isHovered && pose !== 'compact' ? 'Compact' : isWaving ? 'Done!' : null
-  // His figures stand at the far end of the box, out of his way; short of room they drop the bars, then the usage.
+  // His figures stand at the far end of the box, out of his way; short of room they drop the time, the bars, then the usage.
   const room = edge.x + edge.columns - (home + WIDTH + GAP)
   const ratingWidth = props.score !== null ? RATING : 0
   const limitWidth = props.limit === null ? 0 : props.limit.length + 1
-  const metersWidth = (hasBars: boolean) => props.usage.reduce((sum, u) => sum + meterWidth(u, hasBars), 0)
+  const metersWidth = (hasBars: boolean, hasTime = false) => props.usage.reduce((sum, u) => sum + meterWidth(u, hasBars, hasTime), 0)
+  // The time only where the whole word on the cache fits as well.
+  const hasTime = ratingWidth + metersWidth(true, true) + (props.chill === null ? 0 : chillWidth(chillText(props.chill, props.isSoon, true))) <= room
   const hasBars = ratingWidth + metersWidth(true) <= room
   const meters = ratingWidth + metersWidth(hasBars) <= room ? props.usage : []
-  const figuresWidth = ratingWidth + limitWidth + (meters.length > 0 ? metersWidth(hasBars) : 0)
-  const chillLabel = props.chill === null ? null : [chillText(props.chill, true), chillText(props.chill, false)].find(text => figuresWidth + chillWidth(text) <= room) ?? null
+  const figuresWidth = ratingWidth + limitWidth + (meters.length > 0 ? metersWidth(hasBars, hasTime) : 0)
+  const chillLabel = props.chill === null ? null : [chillText(props.chill, props.isSoon, true), chillText(props.chill, props.isSoon, false)].find(text => figuresWidth + chillWidth(text) <= room) ?? null
   const chill = chillLabel === null ? null : props.chill
   const labelWidth = figuresWidth + (chillLabel === null ? 0 : chillWidth(chillLabel))
   // Cells the last figure leaves empty after it, so that its own edge meets the end of the box.
   // At the far end the word on the cache comes first, so the figures stay at the end of the box.
   const lead = chillLabel !== null ? chillWidth(chillLabel) : 0
-  const spare = figuresWidth === 0 ? CHILL_GAP : props.limit !== null ? 1 : meters.length > 0 ? 6 - `${meters.at(-1)!.percent}%`.length : RATING - 4 - `${props.score ?? ''}`.length
+  const spare = figuresWidth === 0 ? CHILL_GAP : props.limit !== null ? 1 : meters.length > 0 ? leftOf(meters.at(-1)!, hasTime) !== null ? APART : 3 + APART - `${meters.at(-1)!.percent}%`.length : RATING - 4 - `${props.score ?? ''}`.length
   // As far in from the right end as his arm is from the left one.
   const labelLeft = edge.x + edge.columns - INSET - 2.9 * COLUMN - labelWidth + spare
   // Next to his figures at the far end; his flag stays over the box.
@@ -317,7 +324,7 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
   figures = meters.length === 0 && props.limit === null ? null : { left: figuresLeft, right: labelLeft + lead + figuresWidth, top: edge.y - 1.5 }
   chillZone = chill === null ? null : { left: labelLeft, right: labelLeft + lead, top: edge.y - 1.5 }
   const pointed = hover === 'usage' ? figures : hover === 'chill' ? chillZone : null
-  const allLines = hover === 'usage' || chill === null ? [HINT] : chillHint(chill, props.isLong)
+  const allLines = hover === 'usage' || chill === null ? [...meters.flatMap(u => u.note ?? []), HINT] : chillHint(chill, props.isLong, props.isSoon)
   // Short of height it keeps what is up and what to click.
   const hint = pointed !== null && allLines.length * HINT_ROW + 0.25 > pointed.top ? [...new Set([allLines[0]!, allLines.at(-1)!])] : allLines
   const hintWidth = Math.max(...hint.map(line => line.length)) + 2
@@ -368,7 +375,7 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
     return clawdFrame(roll.stage === 'dizzy' ? 'error' : 'idle', props.mood, roll.amount, outfit)
   })()
 
-  const chillWord = chillLabel === null ? null : <Box width={chillWidth(chillLabel)} height={1}><Text bold color="#4d9be6">{chillLabel}</Text></Box>
+  const chillWord = chillLabel === null ? null : <Box width={chillWidth(chillLabel)} height={1}><Text bold color={props.isSoon ? '#4d9be6' : '#f0a04b'}>{chillLabel}</Text></Box>
 
   return (
     <Box width="100%" height="100%">
@@ -390,12 +397,14 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
             </Box>
           )}
           {meters.map(u => (
-            <Box width={meterWidth(u, hasBars)} height={1} flexDirection="row" alignItems="center">
+            <Box width={meterWidth(u, hasBars, hasTime)} height={1} flexDirection="row" alignItems="center">
               <Box width={u.label.length + 1} height={1}><Text color="text">{u.label}</Text></Box>
               {hasBars ? <Box width={BAR} height={0.35} backgroundColor="#ffffff40">
                 <Box width={(BAR * Math.min(100, Math.max(0, u.percent))) / 100} height={0.35} backgroundColor={meterColor(u.percent)} />
               </Box> : null}
-              <Box width={hasBars ? 5 : 4} height={1} paddingLeft={hasBars ? 1 : 0}><Text bold color={u.percent >= 75 ? meterColor(u.percent) : 'text'}>{`${u.percent}%`}</Text></Box>
+              <Box width={percentWidth(u, hasTime) + (hasBars ? 1 : 0)} height={1} paddingLeft={hasBars ? 1 : 0}><Text bold color={u.percent >= 75 ? meterColor(u.percent) : 'text'}>{`${u.percent}%`}</Text></Box>
+              {/* Its box takes in the gap after it, and its space does not break: a hair too narrow, the app would put the minutes on a second line. */}
+              {leftOf(u, hasTime) === null ? null : <Box width={leftOf(u, hasTime)!.length + APART} height={1}><Text color="text">{leftOf(u, hasTime)!.replaceAll(' ', '\u00a0')}</Text></Box>}
             </Box>
           ))}
           {props.limit === null ? null : <Box width={limitWidth} height={1}><Text bold color="#f0685f">{props.limit}</Text></Box>}

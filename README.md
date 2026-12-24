@@ -13,9 +13,9 @@ This is a fan-made mod. It is not made or endorsed by Anthropic.
 - **Acts things out:** thinking, reading, typing, writing, searching the web, running commands, lifting weights while helpers run, celebrating, and napping when nothing happens for a while.
 - **Compacts on a click:** click him to compact the chat. While Claude is working, he asks you to wait.
 - **Rates the context:** a badge from S (fresh) to F (full). It is an estimate based only on how full the context is.
-- **Shows your usage:** how much of your 5-hour and weekly limits is used, when Claude reports it. Click the figures and press Enter to see the full usage card.
+- **Shows your usage:** how much of your 5-hour and weekly limits is used, and how long until the 5-hour one resets, when Claude reports it. Point at the figures for both reset times. Click the figures and press Enter to see the full usage card.
 - **Asks for a clean-up:** holds up a "Compact me?" sign when the rating drops to a C.
-- **Feels the cold:** turns blue, shivers and says "❄ Cold" when Claude's cache of the chat has expired, so the next message uses more of your limit than usual. In a long chat, "❄ Cold in 5m" counts down the last five minutes. Click it to keep the chat warm for another hour; that uses a little of your limit. Point at it, or type `/clawd help`, to see what to do. `/clawd warm` has him do it by himself.
+- **Feels the cold:** turns blue, shivers and says "❄ Cold" when Claude's cache of the chat has expired, so the next message uses more of your limit than usual. In a long chat, "☀ Warm 52m" shows how long you have, from the full hour down, and turns to a blue "❄ Cold in 5m" for the last five minutes. Click it to keep the chat warm for another hour; that uses a little of your limit. Point at it, or type `/clawd help`, to see what to do. `/clawd warm` has him do it by himself.
 - **Makes room:** stands beside your stats while background work runs, so the app's line about it stays readable.
 - **Goes for a stroll:** walks along the message box and back when Claude is idle, or curls up and rolls.
 - **Keeps himself busy:** juggles, sips coffee, dances, plays with a yo-yo, blows bubbles, stretches, skateboards, chases a butterfly, fishes, throws a paper plane or flies a jetpack.
@@ -57,7 +57,7 @@ Type `/clawd` to see every option and what is on. The on/off ones switch each ti
 | `/clawd glasses` | Sunglasses |
 | `/clawd quality` | The context rating |
 | `/clawd usage` | The 5-hour and weekly usage |
-| `/clawd cold` | The countdown before a long chat goes cold, and "Cold" once it is |
+| `/clawd cold` | How long a long chat stays warm, and "Cold" once it is not |
 | `/clawd warm` | Keeps a long chat warm by himself, using a little of your limit each time (off at first). At most twice after each reply and 8 times a day, and not once a limit is 90% used |
 | `/clawd limits` | A warning at 90% of a limit, shown when usage is hidden |
 | `/clawd sign` | The "Compact me?" sign |

@@ -61,7 +61,7 @@ export type Play = { act: Act; at: number }
 export type Usage = { label: string; percent: number; /** When it starts afresh, in milliseconds. */ resetsAt?: number }
 export type Health = { usage: readonly Usage[];  score: number | null; /** The nearest usage limit once it is close, such as "5h 92%". */ limit: string | null }
 /** What the calendar puts on his head, the unseen finished task the blank row now in use, and the act last asked for. */
-export type Extras = { holiday: Hat; alert: number | null; padId: string | null; play?: Play | null; /** Minutes until the cache goes cold, in a long chat; 0 when it is cold. */ chill?: number | null; /** Whether that is near. */ isSoon?: boolean; /** The clock, to the minute, so what counts down is drawn anew each minute. */ minute?: number; /** Whether the chat is long enough for that to matter. */ isLong?: boolean; /** Whether background work was still running when Claude last stopped. */ isBusy?: boolean }
+export type Extras = { holiday: Hat; alert: number | null; padId: string | null; play?: Play | null; /** Minutes until the cache goes cold, in a long chat; 0 when it is cold. */ chill?: number | null; /** Whether that is near. */ isSoon?: boolean; /** The clock, to the minute, so what counts down is drawn anew each minute. */ minute?: number; /** Set while his drawing, which the app took down, waits to be drawn afresh: until when. */ restUntil?: number | null; /** How many times it was drawn afresh. */ life?: number; /** Whether the chat is long enough for that to matter. */ isLong?: boolean; /** Whether background work was still running when Claude last stopped. */ isBusy?: boolean }
 
 declare module 'claude-code' {
   interface PluginState {

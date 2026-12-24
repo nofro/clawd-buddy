@@ -48,6 +48,16 @@ const AUTO_AT = 2
 const AUTO_BELOW = 90
 let autoLeft = AUTO_PER_BREAK
 let isTicking = false
+/** The app takes his drawing down when it is slow to answer, as on a computer at full load, and soon gives up on it.
+ *  He sits out a while, longer each time in a row, and is then drawn afresh. */
+const REST_MS = 5_000
+const REST_MOST_MS = 60_000
+const CALM_MS = 5 * 60_000
+let falls = 0
+/** Whether he may be down: looked up once after a reload, then known. */
+let isDown = true
+let lastFall = 0
+const keyOf = (life: number | undefined) => (life ? `clawd-${life}` : 'clawd')
 let keptUsage = ''
 let hasToldSilence = false
 let turnStarted = 0
@@ -209,6 +219,18 @@ async function saveSettings($: EngineInterface, change: Partial<Settings>): Prom
   await update($, settingsAtom, () => next)
 }
 
+/** Rested: a key of its own makes the app start his drawing anew. Read off the state, so a reload meanwhile does not strand him. */
+async function getUp($: EngineInterface): Promise<void> {
+  if (!isDown) return
+  try {
+    const { restUntil, life } = await read($, extrasAtom)
+    if (typeof restUntil !== 'number') isDown = false
+    else if (restUntil <= await $.clock.now()) await setExtras($, { restUntil: null, life: (life ?? 0) + 1 })
+  } catch {
+    // The next second tries again.
+  }
+}
+
 function startTicking($: EngineInterface): void {
   if (isTicking) return
   isTicking = true
@@ -216,6 +238,7 @@ function startTicking($: EngineInterface): void {
   $.clock.every(1000, () => {
     seconds += 1
     void countDown($)
+    void getUp($)
     // By the second only while a short pose plays out; otherwise a look every half minute.
     const isPlaying = live !== null && ['done', 'stop', 'error', 'wake', 'party'].includes(live.pose)
     if (isPlaying || seconds % 30 === 0) void feed($, { type: 'tick', now: 0 })
@@ -504,7 +527,21 @@ export const register: Register = on => {
     }
   })
 
-  on('ui.message', { element: 'clawd' }, async ($, e, next) => {
+  on('ui.fault', { component: 'BesidePrompt' }, async ($, e, next) => {
+    const now = await $.clock.now()
+    const { restUntil, life } = await read($, extrasAtom)
+    // One already gone says nothing about the one drawn now.
+    if (typeof restUntil !== 'number' && e.element === keyOf(life)) {
+      falls = now - lastFall > CALM_MS ? 0 : falls + 1
+      lastFall = now
+      isDown = true
+      await setExtras($, { restUntil: now + Math.min(REST_MOST_MS, REST_MS * 2 ** falls) })
+    }
+    return next(e)
+  })
+
+  on('ui.message', async ($, e, next) => {
+    if (!e.element.startsWith('clawd')) return next(e)
     if (typeof (e.data as { seen?: unknown } | null)?.seen === 'number') {
       await setExtras($, { alert: null })
       return next(e)
@@ -534,6 +571,7 @@ export const register: Register = on => {
     const health = await read($, healthAtom)
     const settings = settingsFrom(await read($, settingsAtom))
     const extras = await read($, extrasAtom)
+    if (typeof extras.restUntil === 'number') return next(e)
     const pose = stored?.pose ?? 'idle'
     const limit = health.limit ?? null
     const isWorried = health.score !== null && health.score < WORRY_BELOW
@@ -565,7 +603,7 @@ export const register: Register = on => {
     return (
       <Box>
         <Box position="absolute" anchor="above" bottom={-OVERLAP_ROWS} left={-reach} width={reach} height={Math.max(4, Math.ceil(JUMP_ROWS * scale)) + OVERLAP_ROWS}>
-          <Client key="clawd" module="./clawd.tsx" props={data} width="100%" height="100%" />
+          <Client key={keyOf(extras.life)} module="./clawd.tsx" props={data} width="100%" height="100%" />
         </Box>
       </Box>
     )

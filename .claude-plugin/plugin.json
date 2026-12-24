@@ -1,6 +1,6 @@
 {
   "name": "clawd-buddy",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "A little animated Clawd who stands on the message box, acts out what Claude is doing, and compacts the chat when you click him.",
   "author": { "name": "Local mod" },
   "license": "PolyForm-Noncommercial-1.0.0",

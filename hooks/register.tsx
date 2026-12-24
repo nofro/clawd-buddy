@@ -5,7 +5,7 @@ import type { EngineInterface, Register, SessionUsage } from 'claude-code'
 
 import { DEBOUNCE_MS, initialPose, reducePose, type PoseEvent, type PoseState } from './pose.ts'
 import { scoreOf } from './quality.ts'
-import { cacheFrom, chillOf, DEFAULTS, HATS, SIZES, SWITCHES, TINTS, hasPassedTests, holidayHat, limitLabel, settingsFrom, stillValid, usageOf, type Cache } from './options.ts'
+import { cacheFrom, chillOf, DEFAULTS, HATS, SIZES, SWITCHES, TINTS, hasPassedTests, helpText, holidayHat, limitLabel, LONG_CHAT, settingsFrom, stillValid, usageOf, type Cache } from './options.ts'
 import type { BuddyProps, Extras, Health, Mood, Pose, Settings, Size } from './shapes.ts'
 
 const COMMAND = 'clawd'
@@ -150,7 +150,7 @@ async function countDown($: EngineInterface): Promise<void> {
     // Run out: he starts to shiver now, not at the next look.
     if (!live?.working && !live?.cold && cached?.cache?.expiresAt !== undefined && cached.cache.isWarm && cached.cache.expiresAt <= now) await measure($)
     const chill = live?.working || cached === null ? null : live?.cold ? 0 : chillOf(cached.cache, cached.tokens, now)
-    await setExtras($, { chill })
+    await setExtras($, { chill, isLong: (cached?.tokens ?? 0) >= LONG_CHAT })
     if (chill !== null && chill > 0 && chill <= AUTO_AT && autoLeft > 0 && !isWarming && await mayWarm($, now)) await keepWarm($, true)
   } catch {
     // The next second tries again.
@@ -294,7 +294,7 @@ async function mayWarm($: EngineInterface, now: number): Promise<boolean> {
 async function keepWarm($: EngineInterface, isAuto = false): Promise<void> {
   if (isWarming || live?.working) return
   if (live?.cold) {
-    $.ui.toast('The cache has already run out, so there is nothing to keep warm. Your next message warms the chat up again.')
+    $.ui.toast('Too late to add time: this chat is already cold. If you will send 1 or 2 messages, send them as normal. If you will send a lot more, click Clawd first to compact it.')
     return
   }
   isWarming = true
@@ -339,7 +339,7 @@ export const register: Register = on => {
     await $.command.register({
       name: COMMAND,
       description: 'Clawd: his size, side, hat, color and what he does',
-      argumentHint: '[hat | color | sign | stroll | tricks | play | alert | sound | usage | cold | warm | limits | actions | pad | glasses | quality | small | medium | large | left | right | stats]',
+      argumentHint: '[help | hat | color | sign | stroll | tricks | play | alert | sound | usage | cold | warm | limits | actions | pad | glasses | quality | small | medium | large | left | right | stats]',
       immediate: true,
     })
     await loadSettings($)
@@ -360,6 +360,10 @@ export const register: Register = on => {
       if (flip.key === 'pad') $.clock.after(0, () => void (isOn ? placePad($) : setExtras($, { padId: null })))
       if (flip.key === 'sound' && isOn) chime($)
       return { text: `${flip.label}: ${isOn ? 'on' : 'off'}. Type /clawd ${word} to switch it back.` }
+    }
+    if (word === 'help') {
+      const { chill, isLong } = await read($, extrasAtom)
+      return { text: helpText(chill ?? null, isLong ?? false) }
     }
     if (word === 'left' || word === 'right') {
       await saveSettings($, { side: word })
@@ -395,7 +399,7 @@ export const register: Register = on => {
       return { text: `Clawd is now ${color}.` }
     }
     const lines = Object.entries(SWITCHES).map(([name, { key, label }]) => `/clawd ${name}: ${label} (${settings[key] ? 'on' : 'off'})`)
-    return { text: ['Click Clawd to compact the chat, or his usage figures and press Enter for the full usage card.', ...lines, `/clawd hat <${HATS.join(' | ')}> (${settings.hat})`, `/clawd color <${TINTS.join(' | ')}> (${settings.color})`, `/clawd play <${ACTS.join(' | ')}>`, '/clawd small, medium or large', '/clawd left or right', `/clawd stats right or beside (${settings.stats})`].join('\n') }
+    return { text: ['Click Clawd to compact the chat, or his usage figures and press Enter for the full usage card.', '/clawd help: what "Cold" means and what to do', ...lines, `/clawd hat <${HATS.join(' | ')}> (${settings.hat})`, `/clawd color <${TINTS.join(' | ')}> (${settings.color})`, `/clawd play <${ACTS.join(' | ')}>`, '/clawd small, medium or large', '/clawd left or right', `/clawd stats right or beside (${settings.stats})`].join('\n') }
   })
 
   on('turn.start', async ($, e, next) => {
@@ -539,6 +543,7 @@ export const register: Register = on => {
       limit: settings.limits && !settings.usage ? limit : null,
       usage: settings.usage ? health.usage ?? [] : [],
       chill: settings.chill ? extras.chill ?? null : null,
+      isLong: extras.isLong ?? false,
       canStroll: settings.stroll,
       hasTricks: settings.tricks,
       play: extras.play ?? null,

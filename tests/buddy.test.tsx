@@ -3,7 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { findEdge, isClear, rippleAt, rollAt, rollTime, walkAt } from '../hooks/clawd.tsx'
 import { clawdFrame } from '../hooks/frame.ts'
 import { ACTS, BIG, CORNER, nextAct, trickFrame, trickTime } from '../hooks/idle.ts'
-import { cacheFrom, chillOf, hasPassedTests, holidayHat, limitLabel, stillValid } from '../hooks/options.ts'
+import { cacheFrom, chillOf, helpText, hasPassedTests, holidayHat, limitLabel, stillValid } from '../hooks/options.ts'
 import { gradeOf, scoreOf } from '../hooks/quality.ts'
 
 const SPOT = {
@@ -237,7 +237,7 @@ test('in the last five minutes he counts down to a cold cache, then shivers', as
   expect((await handed($)).chill).toBe(null)
   await say($, 'cold on')
   const ui = await laidOut($)
-  expect(await ui.find({ type: 'Text', text: /^❄ 5m$/, in: 'clawd' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^❄ Cold in 5m$/, in: 'clawd' })).toBeDefined()
   await ui.unmount()
   await pass(4 * MINUTE)
   expect((await handed($)).chill).toBe(1)
@@ -268,7 +268,7 @@ for (const [name, answer, chill, toast] of [
     const ui = await laidOut($)
     const at = await chillAt(ui)
     await ui.pointer({ type: 'move', ...at })
-    expect(await ui.find({ type: 'Text', text: /^Click to keep the chat warm$/, in: 'clawd' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /click here to add time$/, in: 'clawd' })).toBeDefined()
     expect(forks).toBe(0)
     await ui.pointer({ type: 'down', ...at, button: 'left' })
     await clock.settle()
@@ -346,11 +346,39 @@ test('the word on the cache stands after his stats beside him, and before them a
     await clock.settle()
     expect(box.text).toBe('/usage')
     await ui.pointer({ type: 'move', x: Math.floor(cold.left + 2), y: 4 })
-    expect(await ui.find({ type: 'Text', text: /^Next message costs more$/, in: 'clawd' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /click Clawd first$/, in: 'clawd' })).toBeDefined()
     await ui.unmount()
   }
   expect(ran).toEqual([])
 })
+
+test('/clawd help says what to do in this chat, first of all', async ($, on) => {
+  const { clock } = world(on, 110_000, LIMITS, undefined, { now: 100_000_000, transcript: reply(100_000_000 - 90 * 60_000) })
+  await start($)
+  await clock.advance(5000)
+  expect((await say($, 'help')).text).toContain('Right now: This chat is COLD. If you will send 1 or 2 messages, send them as normal.')
+  expect(helpText(0, false)).toContain('Nothing to do')
+  expect(helpText(3, true)).toContain('cold in 3 min')
+  expect(helpText(null, true)).toContain('This chat is fine')
+})
+
+for (const size of ['small', 'medium', 'large'] as const) {
+  test(`the note over "Cold" fits above the box when he is ${size}`, async ($, on) => {
+    const { clock } = world(on, 110_000, { ...LIMITS, settings: { tricks: false, size } }, undefined, { now: 100_000_000, transcript: reply(100_000_000 - 90 * 60_000) })
+    await start($)
+    await clock.advance(5000)
+    const rows = { small: 5, medium: 7, large: 9 }[size]
+    const ui = await $.ui.mount(SPOT)
+    await ui.resize({ columns: 114, rows, in: 'clawd' })
+    await ui.setBeneath([{ kind: 'interface', x: 12, y: rows - 1, columns: 98, rows: 1 }], { in: 'clawd' })
+    const at = await chillAt(ui)
+    await ui.pointer({ type: 'move', x: at.x, y: rows - 2 })
+    const note = (await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props).find((b: any) => b.backgroundColor === '#2f6fd0')
+    expect(note.top >= 0 && note.left >= 12 && note.left + note.width <= 110, `${note.top} ${note.left}`).toBe(true)
+    expect(await ui.find({ type: 'Text', text: /click Clawd first$/, in: 'clawd' })).toBeDefined()
+    await ui.unmount()
+  })
+}
 
 test('once cold, a click on the word spends nothing', async ($, on) => {
   const { clock, ran, toasts } = world(on, 110_000, LIMITS, undefined, { now: 100_000_000, transcript: reply(100_000_000 - 90 * 60_000) })
@@ -361,12 +389,12 @@ test('once cold, a click on the word spends nothing', async ($, on) => {
   const ui = await laidOut($)
   const at = await chillAt(ui)
   await ui.pointer({ type: 'move', ...at })
-  expect(await ui.find({ type: 'Text', text: /^Next message costs more$/, in: 'clawd' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /click Clawd first$/, in: 'clawd' })).toBeDefined()
   await ui.pointer({ type: 'down', ...at, button: 'left' })
   await clock.settle()
   expect(forks).toBe(0)
   expect(ran).toEqual([])
-  expect(toasts.at(-1)).toContain('already run out')
+  expect(toasts.at(-1)).toContain('already cold')
   await ui.unmount()
 })
 

@@ -15,7 +15,7 @@ This is a fan-made mod. It is not made or endorsed by Anthropic.
 - **Rates the context:** a badge from S (fresh) to F (full). It is an estimate based only on how full the context is.
 - **Shows your usage:** how much of your 5-hour and weekly limits is used, when Claude reports it. Click the figures and press Enter to see the full usage card.
 - **Asks for a clean-up:** holds up a "Compact me?" sign when the rating drops to a C.
-- **Feels the cold:** turns blue, shivers and says "❄ Cold" when Claude's cache of the chat has expired, so the next message uses more of your limit than usual. In a long chat, a small "❄ 5m" counts down the last five minutes, so you can reply or compact in time. Click it to keep the chat warm for another hour; that uses a little of your limit. `/clawd warm` has him do it by himself.
+- **Feels the cold:** turns blue, shivers and says "❄ Cold" when Claude's cache of the chat has expired, so the next message uses more of your limit than usual. In a long chat, "❄ Cold in 5m" counts down the last five minutes. Click it to keep the chat warm for another hour; that uses a little of your limit. Point at it, or type `/clawd help`, to see what to do. `/clawd warm` has him do it by himself.
 - **Goes for a stroll:** walks along the message box and back when Claude is idle, or curls up and rolls.
 - **Keeps himself busy:** juggles, sips coffee, dances, plays with a yo-yo, blows bubbles, stretches, skateboards, chases a butterfly, fishes, throws a paper plane or flies a jetpack.
 
@@ -49,6 +49,7 @@ Type `/clawd` to see every option and what is on. The on/off ones switch each ti
 
 | Command | What it changes |
 | --- | --- |
+| `/clawd help` | What "Cold" means, and what to do in this chat right now |
 | `/clawd small`, `medium`, `large` | His size |
 | `/clawd left`, `right` | Which side he stands on |
 | `/clawd stats right`, `beside` | Puts the rating and usage at the right end of the message box, or back beside him |

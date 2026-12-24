@@ -67,7 +67,7 @@ export function usageOf(limits: readonly { kind: string; percentUsed: number }[]
 }
 
 /** A chat this long costs enough to read afresh to be worth a warning. */
-const LONG_CHAT = 50_000
+export const LONG_CHAT = 50_000
 const MINUTE_MS = 60_000
 /** Whole minutes until the cache goes cold, once that is near; a cache that lives only five minutes is near its end at two. */
 export function chillOf(cache: { expiresAt?: number | undefined; ttl: '5m' | '1h' } | undefined, tokens: number, now: number): number | null {
@@ -99,6 +99,19 @@ export function cacheFrom(transcript: string, now: number): { cache: Cache; toke
     }
   }
   return null
+}
+
+const COLD_WORDS = 'Claude keeps a copy of your chat ready for about an hour after each reply. While it is there, the chat is warm and messages are cheap. Once it is gone, the chat is cold: your next message uses more of your limit, once, and then it is warm again. Nothing in the chat is lost.'
+/** The cold cache in plain words, starting with what to do in this chat now. */
+export function helpText(chill: number | null, isLong: boolean): string {
+  const now = chill === 0
+    ? isLong
+      ? 'This chat is COLD. If you will send 1 or 2 messages, send them as normal. If you will send a lot more, click Clawd first to compact the chat. For a new topic, start a new chat.'
+      : 'This chat is COLD, but short. Nothing to do: send messages as normal.'
+    : chill !== null
+      ? `This chat goes cold in ${chill} min. If you are coming back to it, click the countdown to add time. If you are finished with it, do nothing.`
+      : 'This chat is fine. Nothing to do.'
+  return [`Right now: ${now}`, '', `What cold means: ${COLD_WORDS}`, '', 'Good to know: adding time only works before a chat goes cold, never after. /clawd warm lets Clawd add the time for you.'].join('\n')
 }
 
 export type Reading = { kind: string; percentUsed: number; resetsAt?: string }

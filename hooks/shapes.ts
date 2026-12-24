@@ -20,6 +20,8 @@ export type BuddyProps = {
   usage: readonly Usage[]
   /** Minutes until the cache goes cold, 0 when it is, or null to say nothing. */
   chill: number | null
+  /** Whether the chat is long enough for a cold cache to matter. */
+  isLong: boolean
   canStroll: boolean
   hasTricks: boolean
   play: Play | null

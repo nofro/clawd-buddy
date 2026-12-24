@@ -3,7 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { findEdge, isClear, rippleAt, rollAt, rollTime, walkAt } from '../hooks/clawd.tsx'
 import { clawdFrame } from '../hooks/frame.ts'
 import { ACTS, BIG, CORNER, nextAct, trickFrame, trickTime } from '../hooks/idle.ts'
-import { hasPassedTests, holidayHat, limitLabel, stillValid } from '../hooks/options.ts'
+import { cacheFrom, chillOf, hasPassedTests, holidayHat, limitLabel, stillValid } from '../hooks/options.ts'
 import { gradeOf, scoreOf } from '../hooks/quality.ts'
 
 const SPOT = {
@@ -12,13 +12,13 @@ const SPOT = {
 } as const
 const usage = (tokens: number) => ({ value: { startedAt: 0, context: { tokens, window: 1_000_000 }, rateLimits: [] } })
 
-function world(on: any, tokens = 110_000, store = {}) {
+function world(on: any, tokens = 110_000, store = {}, measured: () => any = () => usage(tokens), { now = 1_000_000, transcript = '' } = {}) {
   const ran: string[] = []
   const toasts: string[] = []
-  const clock = mock.clock(on, { now: 1_000_000 })
+  const clock = mock.clock(on, { now })
   // Strolls only, unless a test asks for tricks.
   mock.store(on, { settings: { tricks: false }, ...store })
-  on('session.usage', () => usage(tokens))
+  on('session.usage', measured)
   on('command.register', () => ({ value: { command: 'clawd' } }))
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
   on('turn.start', (_: unknown, e: any) => ({ turnId: e.turnId }))
@@ -27,10 +27,16 @@ function world(on: any, tokens = 110_000, store = {}) {
   const played: string[] = []
   on('ui.place', (_: unknown, e: any) => { placed.push(e.id); return { value: { isPlaced: true, requestId: e.id } } })
   on('audio.play', (_: unknown, e: any) => { played.push(JSON.stringify(e)); return { value: undefined } })
-  on('session.info', () => ({ value: { platform: 'macos' } }))
+  on('session.info', () => ({ value: { platform: 'macos', transcriptPath: transcript && '/t.jsonl' } }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: transcript.length, mtimeMs: now, isLink: false } }))
+  on('fs.read', () => ({ value: transcript }))
   on('turn.complete', () => ({ text: 'ok' }))
   on('command.run', { command: 'compact' }, () => { ran.push('compact'); return { text: 'Compacted' } })
-  return { ran, toasts, clock, placed, played }
+  on('command.run', { command: 'usage' }, () => { ran.push('usage'); return { text: 'Usage' } })
+  const box = { text: '', cursor: 0 }
+  on('prompt.read', () => ({ value: { ...box } }))
+  on('prompt.fill', (_: unknown, e: any) => { box.text = e.text; return { isFilled: true } })
+  return { ran, toasts, clock, placed, played, box }
 }
 const start = ($: any) => $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 const handed = async ($: any) => {
@@ -87,6 +93,68 @@ test('a click on him compacts', async ($, on) => {
   await clock.settle()
   expect(ran).toEqual(['compact'])
   await ui.unmount()
+})
+
+const LIMITS = { usage: { at: 1_000_000, limits: [{ kind: 'five_hour', percentUsed: 26 }, { kind: 'seven_day', percentUsed: 64 }] } }
+/** The middle of the 5-hour figure's name, wherever it is drawn. */
+const figureAt = async (ui: any) => {
+  const pad = (await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props).find((b: any) => b.height === 1.4 && b.backgroundColor === '#00000003')
+  return { x: Math.floor(pad.left + 1), end: Math.floor(pad.left + pad.width - 2), y: 4 }
+}
+
+for (const [name, settings] of [
+  ['beside him', {}], ['at the far end', { stats: 'right' }], ['on the right', { side: 'right' }], ['without a rating', { showQuality: false }],
+] as const) {
+  test(`a click on his usage ${name} puts /usage in the message box, and on him still compacts`, async ($, on) => {
+    const { ran, clock, box } = world(on, 110_000, { ...LIMITS, settings: { tricks: false, ...settings } })
+    await start($)
+    const ui = await laidOut($)
+    const { x, end, y } = await figureAt(ui)
+    await ui.pointer({ type: 'enter', x: 0, y: 0 } as any)
+    for (const at of [x, end]) {
+      await ui.pointer({ type: 'move', x: at, y })
+      await ui.pointer({ type: 'down', x: at, y, button: 'left' })
+      await clock.settle()
+      expect(box.text).toBe('/usage')
+      box.text = ''
+    }
+    expect(ran).toEqual([])
+    const hint = () => ui.find({ type: 'Text', text: /^Click, then Enter: \/usage$/, in: 'clawd' })
+    expect(await hint()).toBeDefined()
+    const over = (await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props).find((b: any) => b.backgroundColor === '#2f6fd0')
+    expect(over.left >= 12 && over.left + over.width <= 110 && over.top >= 0, `${over.left} ${over.top}`).toBe(true)
+    await ui.pointer({ type: 'move', x: name === 'on the right' ? 101 : 20, y })
+    expect(await hint()).toBe(undefined)
+    await ui.pointer({ type: 'down', x: name === 'on the right' ? 101 : 20, y, button: 'left' })
+    await clock.settle()
+    expect(ran).toEqual(['compact'])
+    // Never over what somebody is writing.
+    box.text = 'my draft'
+    await ui.pointer({ type: 'down', x, y, button: 'left' })
+    await clock.settle()
+    expect(box.text).toBe('my draft')
+    expect(ran).toEqual(['compact', 'usage'])
+    await ui.unmount()
+  })
+}
+
+const reply = (at: number, more = {}) => JSON.stringify({ type: 'assistant', timestamp: new Date(at).toISOString(), message: { usage: { input_tokens: 2, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 500, cache_creation: { ephemeral_1h_input_tokens: 500, ephemeral_5m_input_tokens: 0 } } }, ...more })
+
+for (const [name, age, pose, chill] of [['cold', 90, 'cold', 0], ['still warm', 10, 'idle', null], ['nearly cold', 57, 'idle', 3]] as const) {
+  test(`a reopened chat whose cache is ${name} shows it before Claude's first reply`, async ($, on) => {
+    const file = `cut off"}\n${reply(100_000_000 - age * 60_000)}\n{"type":"cost-state"}\n`
+    const { clock } = world(on, 110_000, {}, undefined, { now: 100_000_000, transcript: file })
+    await start($)
+    await clock.advance(5000)
+    expect(await handed($)).toMatchObject({ pose, chill })
+  })
+}
+
+test('the newest real reply tells when the cache ran out', () => {
+  const rows = [reply(1_000_000), reply(5_000_000, { isSidechain: true }), reply(6_000_000, { message: { usage: { input_tokens: 0 } } })].join('\n')
+  expect(cacheFrom(rows, 2_000_000)).toMatchObject({ cache: { isWarm: true, expiresAt: 4_600_000, ttl: '1h' }, tokens: 90_502 })
+  expect(cacheFrom(rows, 4_700_000)!.cache.isWarm).toBe(false)
+  expect(cacheFrom('{"type":"user"}', 0)).toBe(null)
 })
 
 test('a click while Claude works does not compact', async ($, on) => {
@@ -154,10 +222,169 @@ test('every pose draws within bounds at every moment', async () => {
 const say = ($: any, args: string) => $.command.run({ command: 'clawd', args } as any)
 const endTurn = ($: any) => $.turn.complete({ turnId: 't', reason: 'answer', answer: 'ok', durationMs: 1000 })
 
+test('in the last five minutes he counts down to a cold cache, then shivers', async ($, on) => {
+  const MINUTE = 60_000
+  const expiresAt = 1_000_000 + 10 * MINUTE
+  let now = 1_000_000
+  const { clock, ran } = world(on, 110_000, {}, () => ({ value: { startedAt: 0, context: { tokens: 110_000, window: 1_000_000 }, rateLimits: [], promptCache: { isWarm: now < expiresAt, expiresAt, ttl: '1h' } } }) as any)
+  const pass = async (ms: number) => { now += ms; await clock.advance(ms) }
+  await start($)
+  await pass(4 * MINUTE)
+  expect((await handed($)).chill).toBe(null)
+  await pass(MINUTE + 1000)
+  expect((await handed($)).chill).toBe(5)
+  await say($, 'cold off')
+  expect((await handed($)).chill).toBe(null)
+  await say($, 'cold on')
+  const ui = await laidOut($)
+  expect(await ui.find({ type: 'Text', text: /^❄ 5m$/, in: 'clawd' })).toBeDefined()
+  await ui.unmount()
+  await pass(4 * MINUTE)
+  expect((await handed($)).chill).toBe(1)
+  await pass(MINUTE)
+  expect(await handed($)).toMatchObject({ chill: 0, pose: 'cold' })
+  const shivering = await laidOut($)
+  expect(await shivering.find({ type: 'Text', text: /^❄ Cold$/, in: 'clawd' })).toBeDefined()
+  await shivering.unmount()
+  expect(ran).toEqual([])
+})
+
+/** Where the word on the cache is drawn. */
+const chillAt = async (ui: any) => {
+  const pad = (await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props).find((b: any) => b.backgroundColor === '#00000004')
+  return { x: Math.floor(pad.left + 2), y: 4 }
+}
+for (const [name, answer, chill, toast] of [
+  ['keeps the chat warm for an hour', { isAnswered: true, text: 'OK', usage: { input_tokens: 10, output_tokens: 1, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 0 } }, null, 'another hour'],
+  ['says so when the cache was not there', { isAnswered: true, text: 'OK', usage: { input_tokens: 90_000, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }, 3, 'did not keep'],
+  ['says so in a chat with no reply yet', { isAnswered: false, reason: 'nothing-to-fork' }, 3, 'only after a reply'],
+] as const) {
+  test(`a click on the countdown ${name}`, async ($, on) => {
+    const { clock, ran, toasts } = world(on, 110_000, LIMITS, undefined, { now: 100_000_000, transcript: reply(100_000_000 - 57 * 60_000) })
+    let forks = 0
+    on('model.fork', () => { forks += 1; return { value: answer } as any })
+    await start($)
+    await clock.advance(5000)
+    const ui = await laidOut($)
+    const at = await chillAt(ui)
+    await ui.pointer({ type: 'move', ...at })
+    expect(await ui.find({ type: 'Text', text: /^Click to keep the chat warm$/, in: 'clawd' })).toBeDefined()
+    expect(forks).toBe(0)
+    await ui.pointer({ type: 'down', ...at, button: 'left' })
+    await clock.settle()
+    await clock.advance(1000)
+    expect(forks).toBe(1)
+    expect(toasts.at(-1)).toContain(toast)
+    await ui.unmount()
+    expect((await handed($)).chill).toBe(chill)
+    if (chill === null) {
+      await clock.advance(50 * 60_000)
+      expect((await handed($)).pose === 'cold').toBe(false)
+      await clock.advance(11 * 60_000)
+      expect(await handed($)).toMatchObject({ pose: 'cold', chill: 0 })
+    }
+    expect(ran).toEqual([])
+  })
+}
+
+const KEPT = { isAnswered: true, text: 'OK', usage: { input_tokens: 10, output_tokens: 1, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 0 } }
+const HOUR = 60 * 60_000
+for (const [name, settings, store, answer, forks, warmHours] of [
+  ['does nothing unless switched on', {}, {}, KEPT, 0, 0],
+  ['keeps it warm twice, then lets it go cold', { warm: true }, {}, KEPT, 2, 2],
+  ['stops after one that did not work', { warm: true }, {}, { isAnswered: false, reason: 'nothing-to-fork' }, 1, 0],
+  ["stops once the day's share is gone", { warm: true }, { warmed: Array(8).fill(99_000_000) }, KEPT, 0, 0],
+  ['holds back near a usage limit', { warm: true }, { usage: { at: 100_000_000, limits: [{ kind: 'seven_day', percentUsed: 93 }] } }, KEPT, 0, 0],
+] as const) {
+  test(`left alone, he ${name}`, async ($, on) => {
+    const { clock } = world(on, 110_000, { settings: { tricks: false, ...settings }, ...store }, undefined, { now: 100_000_000, transcript: reply(100_000_000 - 50 * 60_000) })
+    let asked = 0
+    on('model.fork', () => { asked += 1; return { value: answer } as any })
+    await start($)
+    await clock.advance(9 * 60_000)
+    if (warmHours > 0) {
+      await clock.advance(warmHours * HOUR - 10 * 60_000)
+      expect((await handed($)).pose === 'cold').toBe(false)
+    }
+    await clock.advance(HOUR)
+    expect(asked).toBe(forks)
+    expect((await handed($)).pose).toBe('cold')
+  })
+}
+
+test('a try that sent nothing does not count against the day', async ($, on) => {
+  const clock = mock.clock(on, { now: 100_000_000 })
+  const kept: Record<string, any> = { settings: { tricks: false, warm: true }, warmed: [99_000_000] }
+  const saved: number[] = []
+  on('store.get', (_: unknown, e: any) => ({ value: kept[e.key] }))
+  on('store.set', (_: unknown, e: any) => { kept[e.key] = e.value; if (e.key === 'warmed') saved.push(e.value.length); return { value: undefined } })
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 110_000, window: 1_000_000 }, rateLimits: [], promptCache: { isWarm: true, expiresAt: 100_000_000 + 10 * 60_000, ttl: '1h' } } }) as any)
+  on('command.register', () => ({ value: { command: 'clawd' } }) as any)
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  on('model.fork', () => ({ value: { isAnswered: false, reason: 'nothing-to-fork' } }) as any)
+  await start($)
+  await clock.advance(9 * 60_000)
+  expect(saved).toEqual([2, 1])
+})
+
+test('the word on the cache stands after his stats beside him, and before them at the far end', async ($, on) => {
+  const { clock, box, ran } = world(on, 110_000, LIMITS, undefined, { now: 100_000_000, transcript: reply(100_000_000 - 90 * 60_000) })
+  await start($)
+  await clock.advance(5000)
+  for (const [stats, isFirst] of [['beside', false], ['right', true]] as const) {
+    await say($, `stats ${stats}`)
+    const ui = await laidOut($)
+    const boxes = (await ui.findAll({ type: 'Box', in: 'clawd' })).map((b: any) => b.props)
+    const cold = boxes.find((b: any) => b.backgroundColor === '#00000004')
+    const figures = boxes.find((b: any) => b.height === 1.4 && b.backgroundColor === '#00000003')
+    expect(cold.left < figures.left).toBe(isFirst)
+    // Clear of the grade, which starts a rating's width before the figures.
+    if (isFirst) expect(figures.left - 8 - (cold.left + cold.width) >= 1).toBe(true)
+    // The figures, now last, still take the click.
+    box.text = ''
+    await ui.pointer({ type: 'down', x: Math.floor(figures.left + figures.width - 2), y: 4, button: 'left' })
+    await clock.settle()
+    expect(box.text).toBe('/usage')
+    await ui.pointer({ type: 'move', x: Math.floor(cold.left + 2), y: 4 })
+    expect(await ui.find({ type: 'Text', text: /^Next message costs more$/, in: 'clawd' })).toBeDefined()
+    await ui.unmount()
+  }
+  expect(ran).toEqual([])
+})
+
+test('once cold, a click on the word spends nothing', async ($, on) => {
+  const { clock, ran, toasts } = world(on, 110_000, LIMITS, undefined, { now: 100_000_000, transcript: reply(100_000_000 - 90 * 60_000) })
+  let forks = 0
+  on('model.fork', () => { forks += 1; return { value: { isAnswered: false, reason: 'nothing-to-fork' } } as any })
+  await start($)
+  await clock.advance(5000)
+  const ui = await laidOut($)
+  const at = await chillAt(ui)
+  await ui.pointer({ type: 'move', ...at })
+  expect(await ui.find({ type: 'Text', text: /^Next message costs more$/, in: 'clawd' })).toBeDefined()
+  await ui.pointer({ type: 'down', ...at, button: 'left' })
+  await clock.settle()
+  expect(forks).toBe(0)
+  expect(ran).toEqual([])
+  expect(toasts.at(-1)).toContain('already run out')
+  await ui.unmount()
+})
+
+test('no countdown for a short chat, a cache long gone or one just warmed', () => {
+  const cache = (minutes: number, ttl: '5m' | '1h' = '1h') => ({ expiresAt: minutes * 60_000, ttl })
+  expect(chillOf(cache(3), 110_000, 0)).toBe(3)
+  expect(chillOf(cache(3), 20_000, 0)).toBe(null)
+  expect(chillOf(cache(0), 110_000, 0)).toBe(null)
+  expect(chillOf(cache(6), 110_000, 0)).toBe(null)
+  expect(chillOf(cache(4, '5m'), 110_000, 0)).toBe(null)
+  expect(chillOf(cache(2, '5m'), 110_000, 0)).toBe(2)
+  expect(chillOf(undefined, 110_000, 0)).toBe(null)
+})
+
 test('every switch turns off and on, and is kept', async ($, on) => {
   world(on)
   await start($)
-  for (const word of ['quality', 'sign', 'stroll', 'tricks', 'alert', 'sound', 'usage', 'limits', 'actions', 'pad', 'glasses']) {
+  for (const word of ['quality', 'sign', 'stroll', 'tricks', 'alert', 'sound', 'usage', 'cold', 'warm', 'limits', 'actions', 'pad', 'glasses']) {
     expect((await say($, `${word} off`)).text).toContain(': off')
     expect((await say($, `${word}`)).text).toContain(': on')
   }

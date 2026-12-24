@@ -3,13 +3,13 @@ import type { Hat, Settings, Size, Tint, Usage } from './shapes.ts'
 
 export const DEFAULTS: Settings = {
   showQuality: true, side: 'left', stats: 'beside', size: 'medium', sign: true, stroll: true, tricks: true, alert: true, sound: false,
-  limits: true, usage: true, actions: true, pad: true, glasses: false, hat: 'auto', color: 'orange',
+  limits: true, usage: true, chill: true, warm: false, actions: true, pad: true, glasses: false, hat: 'auto', color: 'orange',
 }
 export const SIZES: readonly Size[] = ['small', 'medium', 'large']
 export const HATS: readonly (Hat | 'auto')[] = ['auto', 'none', 'santa', 'pumpkin', 'party', 'wizard']
 export const TINTS: readonly Tint[] = ['orange', 'blue', 'purple', 'neon', 'green', 'pink', 'gold', 'gray']
 
-type Switch = 'showQuality' | 'sign' | 'stroll' | 'tricks' | 'alert' | 'sound' | 'limits' | 'usage' | 'actions' | 'pad' | 'glasses'
+type Switch = 'showQuality' | 'sign' | 'stroll' | 'tricks' | 'alert' | 'sound' | 'limits' | 'usage' | 'chill' | 'warm' | 'actions' | 'pad' | 'glasses'
 /** Each on/off word, what it changes and how it is described. */
 export const SWITCHES: Record<string, { key: Switch; label: string }> = {
   quality: { key: 'showQuality', label: 'Quality rating' },
@@ -20,6 +20,8 @@ export const SWITCHES: Record<string, { key: Switch; label: string }> = {
   sound: { key: 'sound', label: 'Chime when a long task ends' },
   usage: { key: 'usage', label: '5-hour and weekly usage' },
   limits: { key: 'limits', label: 'Usage limit warning at 90%' },
+  cold: { key: 'chill', label: 'Countdown before a long chat goes cold, and "Cold" once it is' },
+  warm: { key: 'warm', label: 'Keeping a long chat warm by himself, for up to 2 more hours' },
   actions: { key: 'actions', label: 'Hard hat, globe and party popper' },
   pad: { key: 'pad', label: 'Room under the last message' },
   glasses: { key: 'glasses', label: 'Sunglasses' },
@@ -62,6 +64,41 @@ export function usageOf(limits: readonly { kind: string; percentUsed: number }[]
     const found = limits.find(l => l.kind === kind)
     return found === undefined ? [] : [{ label, percent: Math.floor(found.percentUsed) }]
   })
+}
+
+/** A chat this long costs enough to read afresh to be worth a warning. */
+const LONG_CHAT = 50_000
+const MINUTE_MS = 60_000
+/** Whole minutes until the cache goes cold, once that is near; a cache that lives only five minutes is near its end at two. */
+export function chillOf(cache: { expiresAt?: number | undefined; ttl: '5m' | '1h' } | undefined, tokens: number, now: number): number | null {
+  if (cache?.expiresAt === undefined || tokens < LONG_CHAT) return null
+  const minutes = Math.ceil((cache.expiresAt - now) / MINUTE_MS)
+  return minutes >= 1 && minutes <= (cache.ttl === '5m' ? 2 : 5) ? minutes : null
+}
+
+export type Cache = { isWarm: boolean; expiresAt?: number | undefined; ttl: '5m' | '1h' }
+/** The cache as the newest reply in the end of a transcript left it, and how much Claude read for that reply. */
+export function cacheFrom(transcript: string, now: number): { cache: Cache; tokens: number } | null {
+  for (const line of transcript.split('\n').reverse()) {
+    if (!line.includes('"type":"assistant"')) continue
+    try {
+      const row = JSON.parse(line) as { type?: string; isSidechain?: boolean; timestamp?: string; message?: { usage?: Record<string, unknown> } }
+      const usage = row.message?.usage
+      const at = Date.parse(row.timestamp ?? '')
+      if (row.type !== 'assistant' || row.isSidechain || usage === undefined || !Number.isFinite(at)) continue
+      const count = (value: unknown) => (typeof value === 'number' ? value : 0)
+      const tokens = count(usage.input_tokens) + count(usage.cache_read_input_tokens) + count(usage.cache_creation_input_tokens)
+      // A reply the app wrote itself, such as an error, read nothing.
+      if (tokens === 0) continue
+      const kept = (usage.cache_creation ?? {}) as Record<string, unknown>
+      const ttl = count(kept.ephemeral_5m_input_tokens) > 0 && count(kept.ephemeral_1h_input_tokens) === 0 ? '5m' : '1h'
+      const expiresAt = at + (ttl === '5m' ? 5 : 60) * MINUTE_MS
+      return { cache: { isWarm: expiresAt > now, expiresAt, ttl }, tokens }
+    } catch {
+      // The first line may be cut, and is no reply then.
+    }
+  }
+  return null
 }
 
 export type Reading = { kind: string; percentUsed: number; resetsAt?: string }

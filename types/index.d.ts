@@ -45,6 +45,10 @@ export type Settings = {
   usage: boolean
   /** Hard hat, globe and party popper. */
   actions: boolean
+  /** The minutes left before Claude's cache of a long chat goes cold, and the word once it is. */
+  chill: boolean
+  /** Keeps a long chat's cache warm by himself, within limits; off unless asked for, as it spends usage. */
+  warm: boolean
   /** Room kept free under the last message. */
   pad: boolean
   glasses: boolean
@@ -61,7 +65,7 @@ export type Play = { act: Act; at: number }
 export type Usage = { label: string; percent: number }
 export type Health = { usage: readonly Usage[];  score: number | null; /** The nearest usage limit once it is close, such as "5h 92%". */ limit: string | null }
 /** What the calendar puts on his head, the unseen finished task the blank row now in use, and the act last asked for. */
-export type Extras = { holiday: Hat; alert: number | null; padId: string | null; play?: Play | null }
+export type Extras = { holiday: Hat; alert: number | null; padId: string | null; play?: Play | null; /** Minutes until the cache goes cold, once that is near and the chat long; 0 when it is cold. */ chill?: number | null }
 
 declare module 'claude-code' {
   interface PluginState {

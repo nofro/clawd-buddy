@@ -5,7 +5,7 @@ import type { EngineInterface, Register, SessionUsage } from 'claude-code'
 
 import { DEBOUNCE_MS, initialPose, reducePose, type PoseEvent, type PoseState } from './pose.ts'
 import { scoreOf } from './quality.ts'
-import { DEFAULTS, HATS, SIZES, SWITCHES, TINTS, hasPassedTests, holidayHat, limitLabel, settingsFrom, stillValid, usageOf } from './options.ts'
+import { cacheFrom, chillOf, DEFAULTS, HATS, SIZES, SWITCHES, TINTS, hasPassedTests, holidayHat, limitLabel, settingsFrom, stillValid, usageOf, type Cache } from './options.ts'
 import type { BuddyProps, Extras, Health, Mood, Pose, Settings, Size } from './shapes.ts'
 
 const COMMAND = 'clawd'
@@ -35,10 +35,28 @@ let live: PoseState | null = null
 let shown = ''
 let isSettling = false
 let isCompacting = false
+let isShowingUsage = false
+let isWarming = false
+/** Until when a click keeps the cache warm. The transcript does not show that, and Claude's own figure may not. */
+let warmUntil = 0
+/** By himself he keeps a chat warm this often after each of its replies, and all chats together this often a day. */
+const AUTO_PER_BREAK = 2
+const AUTO_PER_DAY = 8
+const AUTO_KEY = 'warmed'
+/** Minutes before the end at which he does, and how full a usage limit may be at most. */
+const AUTO_AT = 2
+const AUTO_BELOW = 90
+let autoLeft = AUTO_PER_BREAK
 let isTicking = false
 let keptUsage = ''
 let hasToldSilence = false
 let turnStarted = 0
+/** The cache and the chat's length as last measured. */
+let cached: { cache: Cache | undefined; tokens: number } | null = null
+/** What the transcript said of the cache, for as long as Claude itself says nothing; a look that finds none is tried a few times. */
+let lastReply: ReturnType<typeof cacheFrom> = null
+let looks = 0
+const TAILS = [512 * 1024, 4 * 1024 * 1024]
 
 async function feed($: EngineInterface, event: PoseEvent): Promise<void> {
   try {
@@ -76,8 +94,36 @@ function healthOf(usage: Pick<SessionUsage, 'context' | 'rateLimits'>): Health {
   }
 }
 
+/** In a reopened chat Claude says nothing of the cache until its first reply. Its last one, in the transcript, tells
+ *  when the cache ran out. The file's own date does not: opening the chat changes it. */
+async function readLastReply($: EngineInterface): Promise<ReturnType<typeof cacheFrom>> {
+  const now = await $.clock.now()
+  if (lastReply?.cache.expiresAt !== undefined) return { ...lastReply, cache: { ...lastReply.cache, isWarm: lastReply.cache.expiresAt > now } }
+  if (looks >= 5) return null
+  looks += 1
+  try {
+    const { transcriptPath } = await $.session.info()
+    if (!transcriptPath) return null
+    const { size } = await $.fs.stat(transcriptPath)
+    for (const tail of TAILS) {
+      const offset = Math.max(0, size - tail)
+      lastReply = cacheFrom(await $.fs.read(transcriptPath, { offset, length: size - offset }), now)
+      if (lastReply !== null || offset === 0) break
+    }
+  } catch {
+    // No transcript yet: a new chat.
+  }
+  return lastReply
+}
+
 /** Claude reports the limits only once a session has had a reply, so the last ones seen, in any chat, stand in until then. */
-async function setUsage($: EngineInterface, usage: Pick<SessionUsage, 'context' | 'rateLimits'>): Promise<void> {
+async function setUsage($: EngineInterface, usage: Pick<SessionUsage, 'context' | 'rateLimits' | 'promptCache'>): Promise<void> {
+  const past = usage.promptCache === undefined ? await readLastReply($) : null
+  const known = usage.promptCache ?? past?.cache
+  const cache = known !== undefined && warmUntil > Math.max(await $.clock.now(), known.expiresAt ?? 0) ? { ...known, isWarm: true, expiresAt: warmUntil } : known
+  cached = { cache, tokens: usage.context.tokens ?? past?.tokens ?? 0 }
+  const isCold = cache !== undefined && !cache.isWarm
+  if (isCold !== (live?.cold ?? false)) await feed($, { type: 'cache-cold-changed', cold: isCold })
   let rateLimits = usage.rateLimits
   try {
     const now = await $.clock.now()
@@ -97,14 +143,25 @@ async function setHealth($: EngineInterface, next: Health): Promise<void> {
   if (now.score !== next.score || now.limit !== next.limit || JSON.stringify(now.usage) !== JSON.stringify(next.usage)) await update($, healthAtom, () => next)
 }
 
+/** The countdown to a cold cache. While Claude works every request warms it again, so there is none. */
+async function countDown($: EngineInterface): Promise<void> {
+  try {
+    const now = await $.clock.now()
+    // Run out: he starts to shiver now, not at the next look.
+    if (!live?.working && !live?.cold && cached?.cache?.expiresAt !== undefined && cached.cache.isWarm && cached.cache.expiresAt <= now) await measure($)
+    const chill = live?.working || cached === null ? null : live?.cold ? 0 : chillOf(cached.cache, cached.tokens, now)
+    await setExtras($, { chill })
+    if (chill !== null && chill > 0 && chill <= AUTO_AT && autoLeft > 0 && !isWarming && await mayWarm($, now)) await keepWarm($, true)
+  } catch {
+    // The next second tries again.
+  }
+}
+
 /** Rating, limits and whether the cache went cold, from the engine's own figures. */
 async function measure($: EngineInterface): Promise<void> {
   try {
     await setExtras($, { holiday: holidayHat(await $.clock.now()) })
-    const usage = await $.session.usage()
-    await setUsage($, usage)
-    const isCold = usage.promptCache !== undefined && !usage.promptCache.isWarm
-    if (isCold !== (live?.cold ?? false)) await feed($, { type: 'cache-cold-changed', cold: isCold })
+    await setUsage($, await $.session.usage())
   } catch {
     // The next look tries again.
   }
@@ -153,6 +210,7 @@ function startTicking($: EngineInterface): void {
   let seconds = 0
   $.clock.every(1000, () => {
     seconds += 1
+    void countDown($)
     // By the second only while a short pose plays out; otherwise a look every half minute.
     const isPlaying = live !== null && ['done', 'stop', 'error', 'wake', 'party'].includes(live.pose)
     if (isPlaying || seconds % 30 === 0) void feed($, { type: 'tick', now: 0 })
@@ -200,13 +258,88 @@ async function compact($: EngineInterface): Promise<void> {
   }
 }
 
+/** Puts /usage in the message box: the app draws its full card only for a command the person sends, and a run from
+ *  here gets the short text. That text still does where there is no box to fill or somebody is writing in it. */
+async function showUsage($: EngineInterface): Promise<void> {
+  if (isShowingUsage) return
+  isShowingUsage = true
+  try {
+    const { text } = await $.prompt.read()
+    if (text.trim() === '' || text.trim() === '/usage') {
+      const { isFilled, refusal } = await $.prompt.fill({ text: '/usage' })
+      if (isFilled || refusal === 'unanswered') return
+    }
+    if (live?.working) $.ui.toast('Your usage will show once Claude has finished.')
+    await $.command.run({ command: 'usage' })
+  } catch (error) {
+    $.ui.toast(`Could not show your usage: ${error instanceof Error ? error.message.split('\n')[0] : 'unknown reason'}`)
+  } finally {
+    isShowingUsage = false
+  }
+}
+
+/** Whether he may spend usage unasked: switched on, a cache of an hour, no limit nearly full, and some of the day's share left, which this takes one of. */
+async function mayWarm($: EngineInterface, now: number): Promise<boolean> {
+  if (cached?.cache?.ttl !== '1h' || !settingsFrom(await read($, settingsAtom)).warm) return false
+  if (((await read($, healthAtom)).usage ?? []).some(u => u.percent >= AUTO_BELOW)) return false
+  const kept = await $.store.get(AUTO_KEY)
+  const today = (Array.isArray(kept) ? kept : []).filter((at): at is number => typeof at === 'number' && now - at < 86_400_000)
+  if (today.length >= AUTO_PER_DAY) return false
+  autoLeft -= 1
+  await $.store.set(AUTO_KEY, [...today, now])
+  return true
+}
+
+/** One small question over the chat as Claude last read it: reading the cache starts its time afresh. */
+async function keepWarm($: EngineInterface, isAuto = false): Promise<void> {
+  if (isWarming || live?.working) return
+  if (live?.cold) {
+    $.ui.toast('The cache has already run out, so there is nothing to keep warm. Your next message warms the chat up again.')
+    return
+  }
+  isWarming = true
+  let isKept = false
+  // By himself he speaks up only when it worked.
+  const say = (text: string) => { if (!isAuto) $.ui.toast(text) }
+  try {
+    const at = await $.clock.now()
+    const lasts = cached?.cache?.ttl === '5m' ? 5 : 60
+    say('Clawd is keeping the chat warm...')
+    // No effort named: on some models another one than the chat's would write the whole cache again.
+    const reply = await $.model.fork({ prompt: 'Reply with only: OK. Do not think it over.' })
+    if (!reply.isAnswered && reply.reason === 'nothing-to-fork') {
+      // Nothing was sent, so nothing of the day's share is gone.
+      const kept = isAuto ? await $.store.get(AUTO_KEY) : null
+      if (Array.isArray(kept)) await $.store.set(AUTO_KEY, kept.slice(0, -1))
+      say('Clawd can keep this chat warm only after a reply since it was opened. Send a message instead.')
+      return
+    }
+    const used = 'usage' in reply ? reply.usage : undefined
+    isKept = used !== undefined && used.cache_read_input_tokens > used.input_tokens + used.cache_creation_input_tokens
+    if (!isKept) {
+      say('That did not keep the chat warm. Send a message or compact instead.')
+      return
+    }
+    warmUntil = at + lasts * 60_000
+    await measure($)
+    await countDown($)
+    $.ui.toast(isAuto ? 'Clawd kept this chat warm for another hour.' : `The chat stays warm for another ${lasts === 60 ? 'hour' : '5 minutes'}.`)
+  } catch (error) {
+    say(`Could not keep the chat warm: ${error instanceof Error ? error.message.split('\n')[0] : 'unknown reason'}`)
+  } finally {
+    isWarming = false
+    // Once it has failed he does not go on spending on this chat.
+    if (isAuto && !isKept) autoLeft = 0
+  }
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
     await $.command.register({
       name: COMMAND,
       description: 'Clawd: his size, side, hat, color and what he does',
-      argumentHint: '[hat | color | sign | stroll | tricks | play | alert | sound | usage | limits | actions | pad | glasses | quality | small | medium | large | left | right | stats]',
+      argumentHint: '[hat | color | sign | stroll | tricks | play | alert | sound | usage | cold | warm | limits | actions | pad | glasses | quality | small | medium | large | left | right | stats]',
       immediate: true,
     })
     await loadSettings($)
@@ -262,11 +395,12 @@ export const register: Register = on => {
       return { text: `Clawd is now ${color}.` }
     }
     const lines = Object.entries(SWITCHES).map(([name, { key, label }]) => `/clawd ${name}: ${label} (${settings[key] ? 'on' : 'off'})`)
-    return { text: ['Click Clawd to compact the chat.', ...lines, `/clawd hat <${HATS.join(' | ')}> (${settings.hat})`, `/clawd color <${TINTS.join(' | ')}> (${settings.color})`, `/clawd play <${ACTS.join(' | ')}>`, '/clawd small, medium or large', '/clawd left or right', `/clawd stats right or beside (${settings.stats})`].join('\n') }
+    return { text: ['Click Clawd to compact the chat, or his usage figures and press Enter for the full usage card.', ...lines, `/clawd hat <${HATS.join(' | ')}> (${settings.hat})`, `/clawd color <${TINTS.join(' | ')}> (${settings.color})`, `/clawd play <${ACTS.join(' | ')}>`, '/clawd small, medium or large', '/clawd left or right', `/clawd stats right or beside (${settings.stats})`].join('\n') }
   })
 
   on('turn.start', async ($, e, next) => {
     turnStarted = await $.clock.now()
+    autoLeft = AUTO_PER_BREAK
     await setExtras($, { alert: null })
     await feed($, { type: 'turn-start' })
     await feed($, { type: 'working-changed', working: true })
@@ -321,6 +455,7 @@ export const register: Register = on => {
   on('session.compact', async ($, e, next) => {
     if (e.trigger === 'precompute' || e.agentId !== undefined) return next(e)
     await feed($, { type: 'compact-start' })
+    warmUntil = 0
     try {
       const result = await next(e)
       const after = 'tokensAfter' in result ? result.tokensAfter : undefined
@@ -364,7 +499,8 @@ export const register: Register = on => {
       return next(e)
     }
     // Off the message itself: a compaction outlasts what a hook may take.
-    $.clock.after(0, () => void compact($))
+    const press = (e.data as { press?: unknown } | null)?.press
+    $.clock.after(0, () => void (press === 'usage' ? showUsage($) : press === 'chill' ? keepWarm($) : compact($)))
     return next(e)
   })
 
@@ -402,6 +538,7 @@ export const register: Register = on => {
       hasSign: settings.sign && isWorried && (pose === 'idle' || pose === 'cold'),
       limit: settings.limits && !settings.usage ? limit : null,
       usage: settings.usage ? health.usage ?? [] : [],
+      chill: settings.chill ? extras.chill ?? null : null,
       canStroll: settings.stroll,
       hasTricks: settings.tricks,
       play: extras.play ?? null,

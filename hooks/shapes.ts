@@ -18,6 +18,8 @@ export type BuddyProps = {
   hasSign: boolean
   limit: string | null
   usage: readonly Usage[]
+  /** Minutes until the cache goes cold, 0 when it is, or null to say nothing. */
+  chill: number | null
   canStroll: boolean
   hasTricks: boolean
   play: Play | null

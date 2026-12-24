@@ -9,7 +9,9 @@ import { ballFrame, clawdFrame, colorOf, dustFrame, handShift, pressed, topOf } 
 import { gradeColor, gradeOf } from './quality.ts'
 import type { BuddyProps, Usage } from './shapes.ts'
 
-type Local = { tick: number; isHovered: boolean }
+/** What the pointer is on: his usage figures, the word on the cache, or him and everything else. */
+type Target = 'clawd' | 'usage' | 'chill'
+type Local = { tick: number; hover: Target | null }
 
 const TICK_MS = 80
 /** At scale 1 a unit of his grid is about 4 px: half a character across, a quarter of a line down. */
@@ -22,6 +24,13 @@ const INSET = 1
 const RATING = 8
 /** Cells between him and his text: half a one, and the width of the grade's box, for his anvil. */
 const GAP = 3.5
+/** What a click on his figures does, shown over them while the pointer is there. */
+const HINT = 'Click, then Enter: /usage'
+const WARM_HINT = 'Click to keep the chat warm'
+const COLD_HINT = 'Next message costs more'
+/** The countdown to a cold cache, such as "❄ 5m", or "❄ Cold": the snowflake takes two cells, and two stay free after the word. */
+const CHILL_GAP = 2
+const chillWidth = (chill: number) => (chill === 0 ? 7 : 5) + CHILL_GAP
 /** A usage meter: name, bar, percent and the gap before the next. */
 const BAR = 4
 const meterWidth = (u: Usage, hasBar: boolean) => u.label.length + 1 + (hasBar ? BAR + 1 : 0) + 4 + 2
@@ -36,6 +45,18 @@ const PACE = 5
 const LOOK = 4
 
 let latest: BuddyProps | null = null
+/** Where he and his usage figures were last drawn, for telling what a click is on. */
+let body = { left: 0, right: 0 }
+type Zone = { left: number; right: number; top: number }
+let figures: Zone | null = null
+let chillZone: Zone | null = null
+/** He walks over his figures, and there the click is his. */
+function targetAt(e: { x: number; y: number; fine?: { x: number; y: number } }): Target {
+  const { x, y } = e.fine ?? { x: e.x + 0.5, y: e.y + 0.5 }
+  const isIn = (zone: Zone | null) => zone !== null && x >= zone.left && x <= zone.right && y >= zone.top
+  if (x >= body.left && x <= body.right) return 'clawd'
+  return isIn(chillZone) ? 'chill' : isIn(figures) ? 'usage' : 'clawd'
+}
 let shownPose = ''
 let poseTick = 0
 /** Seconds of idling that count towards a walk, and how far from his corner he may go. */
@@ -183,7 +204,8 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
         }
       }
       if (surface.isMotionReduced) return
-      const isHovered = surface.state?.isHovered ?? false
+      const hover = surface.state?.hover ?? null
+      const isHovered = hover !== null
       const isFree = latest !== null && latest.pose === 'idle' && latest.mood !== 'panic' && away === 0
       const asked = latest !== null && latest.play !== null && latest.play.at !== seenPlay ? latest.play : null
       let isMoving = away > 0
@@ -212,21 +234,22 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
       }
       if (away > 0 || isFine() || (isFree && walkAt(idled, range).isWalking)) isMoving = true
       if (!isMoving && latest !== null && !latest.hasSign && CALM.has(latest.pose) && tick % 2 === 1) return
-      surface.setState({ isHovered, tick })
+      surface.setState({ hover, tick })
     })
     surface.every(TICK_MS / 2, () => {
       if (!isFine() || away > 0 || surface.isMotionReduced || latest?.pose !== 'idle') return
       idled += TICK_MS / 2000
-      surface.setState({ tick, isHovered: surface.state?.isHovered ?? false })
+      surface.setState({ tick, hover: surface.state?.hover ?? null })
     })
     surface.onPointer(e => {
-      if (e.type === 'enter') surface.setState({ tick, isHovered: true })
-      if (e.type === 'leave') surface.setState({ tick, isHovered: false })
-      if (e.type === 'down' && (e.button ?? 'left') === 'left') surface.post({ press: 'clawd' })
+      if (e.type === 'leave') surface.setState({ tick, hover: null })
+      if ((e.type === 'enter' || e.type === 'move') && targetAt(e) !== surface.state?.hover) surface.setState({ tick, hover: targetAt(e) })
+      if (e.type === 'down' && (e.button ?? 'left') === 'left') surface.post({ press: targetAt(e) })
     })
-    surface.setState({ tick: 0, isHovered: false })
+    surface.setState({ tick: 0, hover: null })
   }
-  const { tick, isHovered } = surface.state ?? { tick: 0, isHovered: false }
+  const { tick, hover } = surface.state ?? { tick: 0, hover: null }
+  const isHovered = hover !== null
   const isWaving = props.alert !== null && props.alert !== seenAlert && wasAway && props.pose !== 'ask'
   const pose = isWaving ? 'wave' : props.pose
   if (shownPose !== pose) {
@@ -252,7 +275,8 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
   const area: Area = { top: row(topOf(props.hat, pose) - 0.5), bottom: edge.y - 0.1, width: 13 * COLUMN }
   const at = (offset: number) => home + (isLeft ? offset : -offset) + 2.5 * COLUMN
 
-  const say = isHovered && pose !== 'compact' ? 'Compact' : isWaving ? 'Done!' : null
+  // Over his figures the hint says what a click does, and they stay put under the pointer.
+  const say = hover === 'usage' || hover === 'chill' ? null : isHovered && pose !== 'compact' ? 'Compact' : isWaving ? 'Done!' : null
   // His text stays in his corner while he strolls over it; short of room it drops the bars, then the usage.
   // At the far end they are out of his way; standing at the right himself, he has them beside him anyway.
   const isApart = props.stats === 'right' && isLeft
@@ -262,11 +286,22 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
   const metersWidth = (hasBars: boolean) => props.usage.reduce((sum, u) => sum + meterWidth(u, hasBars), 0)
   const hasBars = ratingWidth + metersWidth(true) <= room
   const meters = ratingWidth + metersWidth(hasBars) <= room ? props.usage : []
-  const labelWidth = ratingWidth + limitWidth + (meters.length > 0 ? metersWidth(hasBars) : 0)
+  const figuresWidth = ratingWidth + limitWidth + (meters.length > 0 ? metersWidth(hasBars) : 0)
+  const chill = figuresWidth + chillWidth(props.chill ?? 0) <= room ? props.chill : null
+  const labelWidth = figuresWidth + (chill === null ? 0 : chillWidth(chill))
   // Cells the last figure leaves empty after it, so that its own edge meets the end of the box.
-  const spare = props.limit !== null ? 1 : meters.length > 0 ? 6 - `${meters.at(-1)!.percent}%`.length : RATING - 4 - `${props.score ?? ''}`.length
+  // At the far end the word on the cache comes first, so the figures stay at the end of the box.
+  const lead = isApart && chill !== null ? chillWidth(chill) : 0
+  const spare = chill !== null && lead === 0 ? 1 : props.limit !== null ? 1 : meters.length > 0 ? 6 - `${meters.at(-1)!.percent}%`.length : RATING - 4 - `${props.score ?? ''}`.length
   // As far in from the right end as his arm is from the left one.
   const labelLeft = isApart ? edge.x + edge.columns - INSET - 2.9 * COLUMN - labelWidth + spare : isLeft ? home + WIDTH + GAP : home - labelWidth - GAP
+
+  // From where the figures start without a word before them, so a word that pushes them along takes no click from them.
+  const figuresLeft = labelLeft + lead + (props.score === null ? 0 : RATING)
+  figures = meters.length === 0 && props.limit === null ? null : { left: figuresLeft, right: labelLeft + lead + figuresWidth, top: edge.y - 1.5 }
+  chillZone = chill === null ? null : { left: lead > 0 ? labelLeft : labelLeft + figuresWidth, right: lead > 0 ? labelLeft + lead : labelLeft + labelWidth, top: edge.y - 1.5 }
+  const pointed = hover === 'usage' ? figures : hover === 'chill' ? chillZone : null
+  const hint = hover === 'usage' ? HINT : chill === 0 ? COLD_HINT : WARM_HINT
 
   // His flag reaches out ahead of him: it stays over the message box, and off text it does not cover already.
   const flagTop = edge.y - Math.max(3.2, 7 * ROW + 1.3)
@@ -292,6 +327,7 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
   const walk = trick !== null ? { offset: trick.x * COLUMN, isWalking: false } : roll !== null ? { offset: roll.offset, isWalking: false } : isOut ? walkAt(idled, range) : { offset: 0, isWalking: false }
   const isWalking = (walk.isWalking && !isHovered) || away > 0
   const left = home + (isLeft ? 1 : -1) * (surface.isMotionReduced ? 0 : away + walk.offset)
+  body = { left: left + 2.5 * COLUMN, right: left + 14.5 * COLUMN }
   // Under reduced motion he holds a still frame, one with every prop showing.
   const seconds = surface.isMotionReduced ? 0.6 : (Math.max(0, tick - poseTick) * TICK_MS) / 1000
   // Put down while he does something he was asked for.
@@ -317,13 +353,19 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
     return clawdFrame(roll.stage === 'dizzy' ? 'error' : 'idle', props.mood, roll.amount, outfit)
   })()
 
+  const chillWord = chill === null ? null : <Box width={chillWidth(chill)} height={1}><Text bold color="#4d9be6">{chill === 0 ? '❄ Cold' : `❄ ${chill}m`}</Text></Box>
+
   return (
     <Box width="100%" height="100%">
       {isApart && say !== null ? (
         <Box position="absolute" left={left + WIDTH + 0.5} top={edge.y - 1.3} width={RATING} height={1}><Text bold color="text">{say}</Text></Box>
       ) : null}
+      {/* All but invisible, so the gaps between his figures take a click too. */}
+      {figures === null ? null : <Box position="absolute" left={figures.left} top={figures.top} width={figures.right - figures.left} height={1.4} backgroundColor={hover === 'usage' ? '#8a8a8a50' : '#00000003'} />}
+      {chillZone === null ? null : <Box position="absolute" left={chillZone.left - 0.5} top={chillZone.top} width={chillZone.right - chillZone.left - CHILL_GAP + 1} height={1.4} backgroundColor={hover === 'chill' ? '#8a8a8a50' : '#00000004'} />}
       {labelWidth === 0 ? null : (
         <Box position="absolute" left={labelLeft} top={edge.y - 1.3} width={labelWidth} height={1} flexDirection="row">
+          {lead > 0 ? chillWord : null}
           {say !== null && !isApart ? (
             <Box width={RATING} height={1}><Text bold color="text">{say}</Text></Box>
           ) : props.score === null ? null : (
@@ -343,7 +385,8 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
               <Box width={hasBars ? 5 : 4} height={1} paddingLeft={hasBars ? 1 : 0}><Text bold color={u.percent >= 75 ? meterColor(u.percent) : 'text'}>{`${u.percent}%`}</Text></Box>
             </Box>
           ))}
-          {props.limit === null ? null : <Text bold color="#f0685f">{props.limit}</Text>}
+          {props.limit === null ? null : <Box width={limitWidth} height={1}><Text bold color="#f0685f">{props.limit}</Text></Box>}
+          {lead > 0 ? null : chillWord}
         </Box>
       )}
       {/* An all but invisible pad, so the gaps between his legs and arms take a click too. */}
@@ -372,6 +415,11 @@ export default function Clawd(props: BuddyProps, surface: ClientSurface<Local>) 
           ]
         })
       ) : null}
+      {pointed === null ? null : (
+        <Box position="absolute" left={Math.max(edge.x, Math.min(pointed.left, edge.x + edge.columns - hint.length - 2))} top={pointed.top - 1.6} width={hint.length + 2} height={1.4} justifyContent="center" alignItems="center" backgroundColor="#2f6fd0">
+          <Text bold color="#ffffff">{hint}</Text>
+        </Box>
+      )}
     </Box>
   )
 }
